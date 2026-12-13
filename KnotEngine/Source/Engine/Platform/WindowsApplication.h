@@ -20,10 +20,13 @@ public:
 
 	void Startup(HINSTANCE InInstance, int ShowCmd);
 	void Show();
+	
 	using FMessageHandler = LRESULT (*)(HWND, UINT, WPARAM, LPARAM);
+
 	void SetMessageHandler(FMessageHandler Handler) { MessageHandler = Handler; }
 	void PumpMessages();
 	void Shutdown();
+
 	std::optional<FWindowSize> ConsumePendingResize();
 
 	FWindowsWindow& GetWindow() { return Window; }

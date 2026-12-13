@@ -23,11 +23,27 @@ bool FReflectionRegistry::CompareClass(const UClass* Left, const UClass* Right)
 
 	const FReflectionMetadata& LeftMetadata = Left->GetMetadata();
 	const FReflectionMetadata& RightMetadata = Right->GetMetadata();
+
 	if (LeftMetadata.GetCategory() != RightMetadata.GetCategory())
 	{
 		return LeftMetadata.GetCategory() < RightMetadata.GetCategory();
 	}
+
 	return LeftMetadata.GetDisplayName() < RightMetadata.GetDisplayName();
+}
+
+UObject* FReflectionRegistry::CreateUObject(UClass& Class, UObject* Outer, FName Name, UObject* Template, EObjectFlags Flags)
+{
+	panic(&Class == UObject::StaticClass());
+
+	const FObjectInitializer& Initializer = FObjectInitializer::Get();
+	check(&Initializer.GetClass() == &Class);
+	check(Initializer.GetOuter() == Outer);
+	check(Initializer.GetTemplate() == Template);
+	check(Initializer.GetName() == Name);
+	check(Initializer.GetFlags() == Flags);
+
+	return new UObject();
 }
 
 // 엔진 루프가 소유할 비활성 레지스트리 객체를 생성한다.
@@ -45,28 +61,15 @@ void FReflectionRegistry::Startup()
 	panic(GReflectionRegistry == nullptr);
 	panic(UClass::StaticClassPrivate == nullptr);
 	GReflectionRegistry = this;
-	auto UObjectClass = std::make_unique<UClass>(
-		FName("UObject"), nullptr, sizeof(UObject), alignof(UObject), EClassFlags::None,
-		[](UClass& Class, UObject* Outer, FName Name, UObject* Template, EObjectFlags Flags) -> UObject*
-		{
-			panic(&Class == UObject::StaticClass());
-			FObjectInitializer& Initializer = FObjectInitializer::Get();
-			check(&Initializer.GetClass() == &Class && Initializer.GetOuter() == Outer && Initializer.GetTemplate() == Template &&
-			      Initializer.GetName() == Name && Initializer.GetFlags() == Flags);
-			return new UObject();
-		});
-	auto UFieldClass = std::make_unique<UClass>(
-		FName("UField"), UObjectClass.get(), sizeof(UField), alignof(UField), EClassFlags::None);
-	auto UStructClass = std::make_unique<UClass>(
-		FName("UStruct"), UFieldClass.get(), sizeof(UStruct), alignof(UStruct), EClassFlags::None);
-	auto UClassClass = std::make_unique<UClass>(
-		FName("UClass"), UStructClass.get(), sizeof(UClass), alignof(UClass), EClassFlags::None);
-	auto UScriptStructClass = std::make_unique<UClass>(
-		FName("UScriptStruct"), UStructClass.get(), sizeof(UScriptStruct), alignof(UScriptStruct), EClassFlags::None);
-	auto UFunctionClass = std::make_unique<UClass>(
-		FName("UFunction"), UStructClass.get(), sizeof(UFunction), alignof(UFunction), EClassFlags::None);
-	auto UEnumClass = std::make_unique<UClass>(
-		FName("UEnum"), UFieldClass.get(), sizeof(UEnum), alignof(UEnum), EClassFlags::None);
+
+	auto UObjectClass = std::make_unique<UClass>(FName("UObject"), nullptr, sizeof(UObject), alignof(UObject), EClassFlags::None, &CreateUObject);
+	auto UFieldClass = std::make_unique<UClass>(FName("UField"), UObjectClass.get(), sizeof(UField), alignof(UField), EClassFlags::None);
+	auto UStructClass = std::make_unique<UClass>(FName("UStruct"), UFieldClass.get(), sizeof(UStruct), alignof(UStruct), EClassFlags::None);
+	auto UClassClass = std::make_unique<UClass>(FName("UClass"), UStructClass.get(), sizeof(UClass), alignof(UClass), EClassFlags::None);
+	auto UScriptStructClass = std::make_unique<UClass>(FName("UScriptStruct"), UStructClass.get(), sizeof(UScriptStruct), alignof(UScriptStruct), EClassFlags::None);
+	auto UFunctionClass = std::make_unique<UClass>(FName("UFunction"), UStructClass.get(), sizeof(UFunction), alignof(UFunction), EClassFlags::None);
+	auto UEnumClass = std::make_unique<UClass>(FName("UEnum"), UFieldClass.get(), sizeof(UEnum), alignof(UEnum), EClassFlags::None);
+
 	UObject::StaticClassPrivate = UObjectClass.get();
 	UField::StaticClassPrivate = UFieldClass.get();
 	UStruct::StaticClassPrivate = UStructClass.get();
@@ -74,6 +77,7 @@ void FReflectionRegistry::Startup()
 	UScriptStruct::StaticClassPrivate = UScriptStructClass.get();
 	UFunction::StaticClassPrivate = UFunctionClass.get();
 	UEnum::StaticClassPrivate = UEnumClass.get();
+
 	RegisterClass(std::move(UObjectClass));
 	RegisterClass(std::move(UFieldClass));
 	RegisterClass(std::move(UStructClass));
@@ -81,7 +85,9 @@ void FReflectionRegistry::Startup()
 	RegisterClass(std::move(UScriptStructClass));
 	RegisterClass(std::move(UFunctionClass));
 	RegisterClass(std::move(UEnumClass));
+
 	panic(UClass::StaticClass()->GetClass() == UClass::StaticClass());
+
 	RegisterEngineTypes(*this);
 }
 
@@ -90,6 +96,7 @@ void FReflectionRegistry::Shutdown()
 {
 	panic(GReflectionRegistry == this);
 	ResetEngineTypes();
+
 	UObject::StaticClassPrivate = nullptr;
 	UField::StaticClassPrivate = nullptr;
 	UStruct::StaticClassPrivate = nullptr;
@@ -97,6 +104,7 @@ void FReflectionRegistry::Shutdown()
 	UScriptStruct::StaticClassPrivate = nullptr;
 	UFunction::StaticClassPrivate = nullptr;
 	UEnum::StaticClassPrivate = nullptr;
+
 	EditorSpawnableClasses.clear();
 	FieldsByName.clear();
 	Fields.clear();
@@ -109,12 +117,14 @@ UClass* FReflectionRegistry::RegisterClass(std::unique_ptr<UClass> Class)
 	panic(Class);
 	Class->SetClass(UClass::StaticClass());
 	UClass* RegisteredClass = static_cast<UClass*>(RegisterField(std::move(Class)));
+
 	if (RegisteredClass->HasAnyClassFlags(EClassFlags::EditorSpawnable))
 	{
 		panic(RegisteredClass->CanCreateObject());
 		const auto InsertPosition = std::lower_bound(EditorSpawnableClasses.begin(), EditorSpawnableClasses.end(), RegisteredClass, CompareClass);
 		EditorSpawnableClasses.insert(InsertPosition, RegisteredClass);
 	}
+
 	return RegisteredClass;
 }
 

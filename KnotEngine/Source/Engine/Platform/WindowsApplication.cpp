@@ -72,15 +72,8 @@ LRESULT FWindowsApplication::ProcessMessage(HWND WindowHandle, UINT Message, WPA
 	case WM_DPICHANGED:
 		if (Window.GetHwnd() == WindowHandle)
 		{
-			const RECT& SuggestedRect = *reinterpret_cast<const RECT*>(LParam);
-			verify(SetWindowPos(
-				WindowHandle,
-				nullptr,
-				SuggestedRect.left,
-				SuggestedRect.top,
-				SuggestedRect.right - SuggestedRect.left,
-				SuggestedRect.bottom - SuggestedRect.top,
-				SWP_NOACTIVATE | SWP_NOZORDER));
+			const RECT& Rect = *reinterpret_cast<const RECT*>(LParam);
+			verify(SetWindowPos(WindowHandle, nullptr, Rect.left, Rect.top, Rect.right - Rect.left, Rect.bottom - Rect.top, SWP_NOACTIVATE | SWP_NOZORDER));
 		}
 		break;
 	case WM_UNICHAR:

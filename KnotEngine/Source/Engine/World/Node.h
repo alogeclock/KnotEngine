@@ -79,7 +79,6 @@ protected:
 	}
 
 private:
-
 	UTransformComponent* GetParent() const;
 	const TArray<TObjectPtr<UTransformComponent>>& GetChildren() const;
 	SIZE_T GetSiblingIndex() const;
