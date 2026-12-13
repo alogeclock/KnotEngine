@@ -49,10 +49,7 @@ public:
 	UTexture2D* LoadTexture2D(const FAssetId& AssetId);
 	UTexture2D* FindTexture2D(const FAssetId& AssetId) const;
 
-	void RequestStaticMeshResource(const UStaticMesh& StaticMesh);
-	void RequestMaterialResource(UMaterialInterface& Material);
-	
-	
+	bool RequestRenderResource(UAsset& Asset);
 	void DrainRenderResourceCommands(
 		TArray<FStaticMeshResourceCommand>& OutStaticMeshes,
 		TArray<FTextureResourceCommand>& OutTextures,
@@ -60,12 +57,12 @@ public:
 	void ResetRenderResourceRequests();
 
 private:
-	void RequestTextureResource(const UTexture2D& Texture);
-	bool BuildMaterialResourceCommand(const UMaterialInterface& Material, uint64 Revision, FMaterialResourceCommand& OutCommand);
+	std::unique_ptr<const FTexture> TakeTextureUpload(UTexture2D& Texture);
+	bool BuildMaterialResourceCommand(const UMaterialInterface& Material, FMaterialResourceCommand& OutCommand);
 
-	struct FMaterialResourceRequest
+	struct FRenderResourceRequest
 	{
-		TObjectPtr<UMaterialInterface> Material;
+		TObjectPtr<UAsset> Asset;
 		uint64 Revision = 0;
 	};
 
@@ -75,9 +72,7 @@ private:
 	TMap<FAssetId, TObjectPtr<UMaterial>, FAssetIdHash> Materials;
 	TMap<FAssetId, TObjectPtr<UTexture2D>, FAssetIdHash> Textures;
 
-	TMap<FAssetId, uint64, FAssetIdHash> RequestedStaticMeshRevisions;
-	TMap<FAssetId, FMaterialResourceRequest, FAssetIdHash> RequestedMaterialResources;
-	TMap<FAssetId, uint64, FAssetIdHash> RequestedTextureRevisions;
+	TMap<FAssetId, FRenderResourceRequest, FAssetIdHash> RequestedRenderResources;
 	TArray<FStaticMeshResourceCommand> PendingStaticMeshResourceCommands;
 	TArray<FMaterialResourceCommand> PendingMaterialResourceCommands;
 	TArray<FTextureResourceCommand> PendingTextureResourceCommands;

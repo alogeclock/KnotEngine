@@ -131,7 +131,6 @@ class ENGINE_API UStaticMesh final : public UAsset
 public:
 	EAssetType GetAssetType() const override { return EAssetType::StaticMesh; }
 	const std::shared_ptr<const FStaticMesh>& GetMeshData() const;
-	uint64 GetRevision() const { return Revision; }
 
 	SIZE_T GetMaterialCount() const { return StaticMaterials.size(); }
 	UMaterialInterface* GetMaterial(SIZE_T MaterialIndex) const;
@@ -142,14 +141,15 @@ public:
 private:
 	friend class FAssetBinaryLoader;
 	friend class FAssetManager;
+
 	bool Initialize(
 		const FAssetId& InAssetId,
 		FString InAssetPath,
 		FStaticMesh&& InMeshData,
 		TArray<FStaticMaterial>&& InStaticMaterials = {});
+
 	bool Reload(std::shared_ptr<const FStaticMesh> InMeshData, TArray<FStaticMaterial>&& InStaticMaterials);
 
 	std::shared_ptr<const FStaticMesh> MeshData;
 	TArray<FStaticMaterial> StaticMaterials;
-	uint64 Revision = 0;
 };

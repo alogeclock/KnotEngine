@@ -146,16 +146,18 @@ void FRenderer::ReleaseAssetReferences()
 	StaticMeshResources.clear();
 }
 
-// Command의 불변 Texture를 업로드하며 CPU Mip은 Resource에 보관하지 않고 Command가 소비될 때 소유 참조를 놓는다.
-void FRenderer::UpdateTextureResource(const FTextureResourceCommand& Command)
+// D3D11이 초기 데이터를 소비한 뒤 함수 반환 시 Command와 함께 CPU Mip을 해제한다.
+void FRenderer::UpdateResource(FTextureResourceCommand Command)
 {
 	check(Command.AssetId.IsValid() && Command.Revision != 0 && Command.Texture);
 	std::unique_ptr<FTextureResource>& Resource = TextureResources[Command.AssetId];
+
 	if (!Resource)
 	{
 		Resource = std::make_unique<FTextureResource>();
 	}
-	if (Resource->GetSourceRevision() == Command.Revision)
+
+	if (Resource->GetSourceRevision() >= Command.Revision)
 	{
 		return;
 	}
@@ -167,45 +169,53 @@ void FRenderer::UpdateTextureResource(const FTextureResourceCommand& Command)
 	{
 		Subresources.push_back({ Mip.Bytes, Mip.RowPitch, static_cast<uint32>(Mip.Bytes.size()) });
 	}
-	panicf(Resource->Initialize(RenderDevice, Texture.Desc, Subresources, Command.Revision),
-	       "Texture Resource 생성에 실패했다. AssetId={}", Command.AssetId.ToString());
+	panicf(Resource->Initialize(RenderDevice, Texture.Desc, Subresources, Command.Revision), "Texture Resource 생성에 실패했다. AssetId={}", Command.AssetId.ToString());
 }
 
 // Revision이 달라진 Mesh의 소유 참조를 RT Resource로 이동해 GPU Buffer와 Ray 검사 데이터를 갱신한다.
-void FRenderer::UpdateStaticMeshResource(FStaticMeshResourceCommand&& Command)
+void FRenderer::UpdateResource(FStaticMeshResourceCommand&& Command)
 {
 	check(Command.AssetId.IsValid() && Command.Revision != 0);
 	std::unique_ptr<FStaticMeshResource>& Resource = StaticMeshResources[Command.AssetId];
+
 	if (!Resource)
 	{
 		Resource = std::make_unique<FStaticMeshResource>();
 	}
-	if (Resource->GetSourceRevision() != Command.Revision)
+
+	if (Resource->GetSourceRevision() >= Command.Revision)
 	{
-		panicf(Resource->Initialize(RenderDevice, std::move(Command.Mesh), Command.Revision), "Static Mesh Resource 생성에 실패했다. AssetId={}", Command.AssetId.ToString());
+		return;
 	}
+
+	panicf(Resource->Initialize(RenderDevice, std::move(Command.Mesh), Command.Revision), "Static Mesh Resource 생성에 실패했다. AssetId={}", Command.AssetId.ToString());
 }
 
-void FRenderer::UpdateMaterialResource(const FMaterialResourceCommand& Command)
+void FRenderer::UpdateResource(const FMaterialResourceCommand& Command)
 {
 	check(Command.AssetId.IsValid() && Command.Revision != 0);
 	std::unique_ptr<FMaterialResource>& Resource = MaterialResources[Command.AssetId];
+
 	if (!Resource)
 	{
 		Resource = std::make_unique<FMaterialResource>();
 	}
-	if (Resource->GetSourceRevision() != Command.Revision)
+
+	if (Resource->GetSourceRevision() >= Command.Revision)
 	{
-		panicf(MaterialResources.size() < (std::numeric_limits<uint32>::max)(), "Material Resource Sort ID가 uint32 범위를 초과했다.");
-		const bool bHasExistingResource = Resource->IsValid();
-		const uint32 SortId = bHasExistingResource ? Resource->GetSortId() : static_cast<uint32>(MaterialResources.size());
-		FString Diagnostics;
-		if (!Resource->Initialize(*this, Command, SortId, &Diagnostics))
-		{
-			panicf(bHasExistingResource, "Material Resource 생성 실패. AssetId={}, Revision={}, Error={}", Command.AssetId.ToString(), Command.Revision, Diagnostics);
-			KE_LOG(LogRenderer, Error, "Material Resource 갱신 실패. AssetId={}, Revision={}, ActiveRevision={}, Error={}",
-			       Command.AssetId.ToString(), Command.Revision, Resource->GetSourceRevision(), Diagnostics);
-		}
+		return;
+	}
+
+	panicf(MaterialResources.size() < (std::numeric_limits<uint32>::max)(), "Material Resource Sort ID가 uint32 범위를 초과했다.");
+	const bool bHasExistingResource = Resource->IsValid();
+	const uint32 SortId = bHasExistingResource ? Resource->GetSortId() : static_cast<uint32>(MaterialResources.size());
+	FString Diagnostics;
+
+	if (!Resource->Initialize(*this, Command, SortId, &Diagnostics))
+	{
+		panicf(bHasExistingResource, "Material Resource 생성 실패. AssetId={}, Revision={}, Error={}", Command.AssetId.ToString(), Command.Revision, Diagnostics);
+		KE_LOG(LogRenderer, Error, "Material Resource 갱신 실패. AssetId={}, Revision={}, ActiveRevision={}, Error={}",
+		       Command.AssetId.ToString(), Command.Revision, Resource->GetSourceRevision(), Diagnostics);
 	}
 }
 
@@ -219,6 +229,7 @@ TArray<FShaderKey> FRenderer::GetShaderKeysForSource(const FString& SourcePath) 
 bool FRenderer::ReloadShaders(const TArray<FShaderReloadEntry>& Compiled, FString& Diagnostics)
 {
 	checkf(!CommandList.IsValid(), "열린 Render Command List에서 Shader를 교체할 수 없다.");
+
 	if (!ShaderRegistry.StageReload(Compiled, Diagnostics))
 	{
 		return false;
@@ -226,6 +237,7 @@ bool FRenderer::ReloadShaders(const TArray<FShaderReloadEntry>& Compiled, FStrin
 
 	const TArray<std::pair<FShaderHandle, FShaderHandle>> Replacements = ShaderRegistry.GetStagedReplacements();
 	PipelineStateCache.BeginReload();
+
 	if (!PipelineStateCache.StageAffectedPipelines(Replacements, Diagnostics))
 	{
 		PipelineStateCache.CancelReload();
@@ -249,6 +261,7 @@ bool FRenderer::ReloadShaders(const TArray<FShaderReloadEntry>& Compiled, FStrin
 		}
 		return false;
 	};
+
 	const auto NeedsBindingRebuild = [this](const FMaterialResource& Material)
 	{
 		for (bool bInstanced : { false, true })
@@ -261,6 +274,7 @@ bool FRenderer::ReloadShaders(const TArray<FShaderReloadEntry>& Compiled, FStrin
 		}
 		return false;
 	};
+
 	struct FPipelineUpdate
 	{
 		FMaterialResource* Material = nullptr;
@@ -268,6 +282,7 @@ bool FRenderer::ReloadShaders(const TArray<FShaderReloadEntry>& Compiled, FStrin
 		FPipelineStateDesc Desc;
 		FPipelineStateHandle Handle;
 	};
+
 	TArray<FPipelineUpdate> PipelineUpdates;
 	const auto StagePipelineUpdates = [this, &Replacements, &PipelineUpdates, &Diagnostics](FMaterialResource& Material)
 	{
@@ -366,10 +381,12 @@ bool FRenderer::ReloadShaders(const TArray<FShaderReloadEntry>& Compiled, FStrin
 	{
 		DefaultMaterialResource.Swap(NewDefault);
 	}
+
 	for (auto& [AssetId, Candidate] : PreparedMaterials)
 	{
 		MaterialResources.at(AssetId)->Swap(*Candidate);
 	}
+
 	for (FPipelineUpdate& Update : PipelineUpdates)
 	{
 		Update.Material->SetPipelineState(Update.bInstanced, std::move(Update.Desc), Update.Handle);

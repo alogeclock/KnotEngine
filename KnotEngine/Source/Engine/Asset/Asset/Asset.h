@@ -17,10 +17,12 @@ class ENGINE_API UAsset : public UObject
 public:
 	const FAssetId& GetAssetId() const { return AssetId; }
 	const FString& GetAssetPath() const;
+	uint64 GetRevision() const { return Revision; }
 	virtual EAssetType GetAssetType() const = 0;
 
 protected:
-	bool InitializeAsset(const FAssetId& InAssetId, FString InAssetPath);
+	bool Initialize(const FAssetId& InAssetId, FString InAssetPath);
+	void AdvanceRevision();
 
 private:
 	friend class FAssetManager;
@@ -28,5 +30,6 @@ private:
 	void SetAssetPath(FString InAssetPath) { AssetPath = std::move(InAssetPath); }
 
 	FAssetId AssetId;
+	uint64 Revision = 0;
 	UPROPERTY(NoEdit) FString AssetPath;
 };

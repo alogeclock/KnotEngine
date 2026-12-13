@@ -15,7 +15,7 @@ bool UTexture::Initialize(
 	{
 		return false;
 	}
-	if (!InitializeAsset(InAssetId, std::move(InAssetPath)))
+	if (!Super::Initialize(InAssetId, std::move(InAssetPath)))
 	{
 		return false;
 	}
@@ -25,6 +25,5 @@ bool UTexture::Initialize(
 	MipCount = InMipCount;
 	Format = InFormat;
 	ColorSpace = InColorSpace;
-	Revision = 1;
 	return true;
 }

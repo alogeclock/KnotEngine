@@ -1,88 +1,39 @@
 # Knot Engine
 
-> **This project is in its early stages.**
-> Core systems are still being built, and many features described below are planned or in progress.
+[한국어](#한국어)
 
-A 3D game engine project for Windows, built with Direct3D 11, ImGui, and modern C++20.
-
----
-
-## Overview
-
-KnotEngine is a personal project aimed at building a fully-featured 3D game engine from scratch. The focus is on clean architecture, performance, and progressive complexity — starting from stable core systems and expanding toward advanced rendering and data-oriented design.
-
-**Platform:** Windows only  
-**Renderer:** Direct3D 11  
-**Language:** C++20 (Visual Studio 2022)
-
-### Coordinate System and Units
-
-- Knot Engine uses a left-handed coordinate system.
-- The +X axis represents Forward, +Y represents Right, and +Z represents Up.
-- The default unit of world distance is the centimeter (cm).
-- The default unit of rotation angle is the degree.
-- Positive rotation is defined according to the convention of each axis.
-
----
+KnotEngine is a Windows x64 3D engine and level editor built with C++20, Direct3D 11, and Dear ImGui.
 
 ## Features
 
-### Key Implementation (Core Goals)
+- **World editing** — World, Level, and Node hierarchies with components and parent-child transforms. Save and load maps as `.kmap` files. Open a version 1 map to have its positions converted from centimeters to meters.
+- **Level editor** — Hierarchy, reflection-based Inspector, and Content panels. Edit nodes and component properties with Undo/Redo, and move, rotate, or scale nodes with the transform gizmo. Use up to four perspective or orthographic viewports with single and box selection.
+- **Rendering** — A dedicated render thread with up to two frames in flight. The D3D11 renderer supports static mesh rendering with unlit materials, frustum culling, screen-size-based LOD selection, and automatic instancing for compatible opaque draws. It also supports shader hot reload and a per-frame render graph. The scene BVH supports asynchronous viewport picking.
+- **Asset pipeline** — Import GLB files in the background from the Content panel. The importer writes static mesh, material, and supported base-color texture assets as `.kasset` files, with optional static mesh LOD generation. The Asset Registry resolves references by persistent asset ID.
+- **Reflection and diagnostics** — The build generates C++ type, property, and function metadata for Engine and Editor. The editor provides a log console and CPU and GPU profiling views.
 
-These are the foundational systems the engine must have to run.
+## Getting started
 
-- **Core Framework & Memory System** — Custom allocators, pooling, logging, and a high-performance math library (vectors, matrices, quaternions)
-- **Scene Graph & Basic Rendering** — Transform hierarchy, RHI abstraction, mesh rendering, material system, and frustum culling
-- **Resource & Serialization System** — Asset loading/management, property reflection, and serialization for editor-engine data consistency
-- **Physics & Input System** — Collision detection, basic rigid body simulation, raycasting, and an event-driven input abstraction layer
+Install Visual Studio 2022 with the v143 C++ build tools and a Windows SDK. The repository includes Python, and the project generator prepares CMake, vcpkg, and the package dependencies.
 
-### Target Implementation (Stretch Goals)
-
-Advanced features planned for future milestones.
-
-- **Advanced Rendering** — PBR, Ray Marching, Ray Tracing, Render Graph, GPU Driven Rendering, dynamic LOD, and BVH acceleration structures
-- **DirectX 12 Backend Migration** — Replace the rendering backend with DirectX 12 for modern graphics API support
-- **Multi-threaded Architecture** — Separated game/render threads with Render Proxy system, ECS, and a Job System for multi-core utilization
-- **Workflow & Editor Tools** — Virtual File System (VFS), hot reloading, and a visual editor for shaders, materials, and meshes
-
-Code readability and architectural integrity are maintained as first-class priorities throughout all phases.
-
----
-
-## Getting Started
-
-**Requirements:** Visual Studio 2022 with the v143 toolset, Windows SDK
-
-CMake, Python, vcpkg, and third-party packages are prepared automatically by the project scripts.
+Run these commands in Command Prompt from the repository root after cloning.
 
 ```bat
-# 1. Clone Engine
-git clone https://github.com/alogeclock/KnotEngine.git
-cd KnotEngine
-
-# 2. Prepare dependencies, generate the solution, and open Visual Studio
 GenerateProjects.bat
-
-# 3. Build Development (default), Debug, Shipping, or all configurations
 BuildEngine.bat
-BuildEngine.bat Debug
-BuildEngine.bat Shipping
-BuildEngine.bat All
 ```
 
-`GenerateProjects.bat` prepares the toolchain and dependencies, generates the solution at `KnotEngine/Build/VS2022-x64/KnotEngine.sln`, and opens it in Visual Studio. Use `GenerateProjects.bat --no-open` to generate project files without opening Visual Studio, or add `--no-pause` for unattended automation.
+`GenerateProjects.bat` generates `KnotEngine/Build/VS2022-x64/KnotEngine.sln` and opens Visual Studio. Use `--no-open` to generate without opening Visual Studio. Both batch scripts accept `--no-pause` for unattended runs.
 
-The generated `.sln`, `.vcxproj`, and `.vcxproj.filters` files are local build artifacts and are not committed to the repository. Run `GenerateProjects.bat` for initial setup or explicit project regeneration, and use `BuildEngine.bat` for regular builds.
+`BuildEngine.bat` defaults to Development. Pass `Debug`, `Development`, `Shipping`, or `All` to choose a build configuration or build all three. Start the **Editor** project in Visual Studio or run `KnotEngine/Bin/x64/<Configuration>/Editor.exe`. The build copies runtime `Content` next to the executable. Logs are written to the debugger Output window and to `Saved/Logs/KnotEngine.log` relative to the executable.
 
-New or removed source, header, content, setting, and shader files are detected automatically during the next build. Visual Studio filters mirror the source directory structure, while CMake-generated precompiled-header files are isolated under `Generated/CMake`.
+## Engine conventions
 
-Generated tools and package files are kept under `KnotEngine/Intermediate`, and generated Visual Studio project files are kept under `KnotEngine/Build/VS2022-x64`. Build outputs are written to `KnotEngine/Bin/x64/<Configuration>`.
+KnotEngine uses a left-handed coordinate system with **+X Forward**, **+Y Right**, and **+Z Up**. World distances are in **meters** and angles are in **degrees**. D3D uses Reversed-Z with near depth 1 and far depth 0. The default depth format is `D32_FLOAT`, with a clear value of 0 and a `GreaterEqual` comparison.
 
-The solution contains `Engine` (Engine.dll), `Renderer` (Renderer.dll), and `Editor` (Editor.exe). Start `Editor` in Visual Studio. Each target has its own PCH; reflection is generated separately for Engine and Editor. See [module architecture](Docs/Modules.md) for initialization, data paths, and DLL memory ownership.
+`Engine.dll` owns the world, object and reflection systems, and rendering interfaces. `Renderer.dll` implements those rendering interfaces using D3D11. `Editor.exe` provides the editor UI and starts the engine.
 
-Logs are written to the Visual Studio Output window and `Saved/Logs/KnotEngine.log`.
-
----
+See the [development conventions](Docs/Conventions.md), [module architecture](Docs/Modules.md), [rendering architecture](Docs/Rendering-Architecture.md), and [asset pipeline](Docs/Asset-Pipeline-Architecture.md). The [world execution roadmap](Docs/World-Architecture-Roadmap.md) describes planned changes to Tick scheduling. Direct3D 12 is a long-term backend goal.
 
 ## License
 
@@ -90,92 +41,41 @@ Knot Engine is released under the [MIT License](LICENSE).
 
 ---
 
-# Knot Engine
+## 한국어
 
-> **이 프로젝트는 아직 초기 단계입니다.**
-> 핵심 시스템을 구축하는 중이며, 아래에 설명된 많은 기능은 계획 중이거나 개발 중입니다.
+KnotEngine은 C++20, Direct3D 11, Dear ImGui로 개발하는 Windows x64용 3D 엔진 및 레벨 에디터입니다.
 
-Direct3D 11, ImGui, 최신 C++20으로 개발하는 Windows용 3D 게임 엔진 프로젝트입니다.
+### 기능
 
----
+- **월드 편집** — World·Level·Node 계층, 컴포넌트, 부모·자식 트랜스폼을 지원합니다. 맵은 `.kmap`으로 저장하고 불러옵니다. 버전 1 맵을 불러올 때는 위치를 센티미터에서 미터로 변환합니다.
+- **레벨 에디터** — Hierarchy, 리플렉션 기반 Inspector, Content 패널을 제공합니다. 노드와 컴포넌트 프로퍼티 편집을 실행 취소하거나 다시 실행할 수 있고, 트랜스폼 기즈모로 노드를 이동·회전·스케일할 수 있습니다. 원근·직교 뷰포트를 최대 4개까지 배치해 단일 선택과 박스 선택을 사용할 수 있습니다.
+- **렌더링** — 전용 Render Thread를 사용하며, 제출 후 완료되지 않은 프레임 수를 최대 2개로 제한합니다. D3D11 렌더러는 Unlit 머티리얼을 사용하는 스태틱 메시 렌더링, 프러스텀 컬링, 화면 크기 기반 LOD 선택, 호환되는 불투명 드로우의 자동 인스턴싱을 지원합니다. 셰이더 핫 리로드와 프레임 단위 Render Graph를 제공하며, Scene BVH는 비동기 뷰포트 피킹에 사용됩니다.
+- **에셋 파이프라인** — Content 패널에서 GLB를 백그라운드로 임포트합니다. 스태틱 메시, 머티리얼, 지원하는 베이스 컬러 텍스처를 `.kasset`으로 저장하고, 임포트 옵션으로 스태틱 메시 LOD를 생성할 수 있습니다. Asset Registry는 영속 에셋 ID로 참조를 해석합니다.
+- **리플렉션과 진단** — 빌드 시 Engine과 Editor의 C++ 타입·프로퍼티·함수 메타데이터를 생성합니다. 에디터에서 로그 콘솔과 CPU·GPU 프로파일링 정보를 확인할 수 있습니다.
 
-## 개요
+### 시작하기
 
-KnotEngine은 처음부터 완전한 3D 게임 엔진을 만들어 보는 개인 프로젝트입니다. 안정적인 핵심 시스템에서 출발해 고급 렌더링과 데이터 지향 설계로 확장해 나가며, 깔끔한 아키텍처, 성능, 점진적인 복잡도 증가에 초점을 둡니다.
+Visual Studio 2022의 v143 C++ 빌드 도구와 Windows SDK를 설치합니다. Python은 저장소에 포함되어 있으며, 프로젝트 생성 스크립트가 CMake, vcpkg 및 패키지 의존성을 준비합니다.
 
-**플랫폼:** Windows 전용  
-**렌더러:** Direct3D 11  
-**언어:** C++20 (Visual Studio 2022)
-
-### 좌표계와 단위
-
-- Knot Engine은 왼손 좌표계(Left-Handed Coordinate System)를 사용한다.
-- +X축은 Forward, +Y축은 Right, +Z축은 Up을 의미한다.
-- 월드 거리의 기본 단위는 센티미터(cm)이다.
-- 회전 각도의 기본 단위는 도(degree)이다.
-- 양의 회전 방향은 각 축의 규칙에 따라 정의한다.
-
----
-
-## 기능
-
-### 핵심 구현 항목 (Core Goals)
-
-엔진이 실행되기 위해 반드시 갖춰야 하는 기반 시스템입니다.
-
-- **코어 프레임워크와 메모리 시스템** — 커스텀 할당자, 풀링, 로깅, 벡터/행렬/쿼터니언을 포함한 고성능 수학 라이브러리
-- **씬 그래프와 기본 렌더링** — 트랜스폼 계층 구조, RHI 추상화, 메시 렌더링, 머티리얼 시스템, 프러스텀 컬링
-- **리소스와 직렬화 시스템** — 에셋 로딩/관리, 프로퍼티 리플렉션, 에디터와 엔진 데이터 일관성을 위한 직렬화
-- **물리와 입력 시스템** — 충돌 감지, 기본 강체 시뮬레이션, 레이캐스팅, 이벤트 기반 입력 추상화 레이어
-
-### 목표 구현 항목 (Stretch Goals)
-
-향후 마일스톤에서 계획 중인 고급 기능입니다.
-
-- **고급 렌더링** — PBR, Ray Marching, Ray Tracing, Render Graph, GPU Driven Rendering, 동적 LOD, BVH 가속 구조
-- **DirectX12 백엔드 교체** — 최신 그래픽스 API 지원을 위해 렌더링 백엔드를 DirectX12로 교체
-- **멀티스레드 아키텍처** — Render Proxy 시스템을 갖춘 게임/렌더 스레드 분리, ECS, 멀티코어 활용을 위한 Job System
-- **워크플로우와 에디터 도구** — Virtual File System (VFS), 핫 리로딩, 셰이더/머티리얼/메시를 위한 비주얼 에디터
-
-모든 단계에서 코드 가독성과 아키텍처 무결성을 최우선 가치로 유지합니다.
-
----
-
-## 시작하기
-
-**요구 사항:** Visual Studio 2022 v143 툴체인, Windows SDK
-
-CMake, Python, vcpkg, 서드파티 패키지는 프로젝트 스크립트가 자동으로 준비합니다.
+저장소를 클론한 뒤 명령 프롬프트에서 저장소 루트로 이동해 다음 명령을 실행합니다.
 
 ```bat
-# 1. 엔진 클론
-git clone https://github.com/alogeclock/KnotEngine.git
-cd KnotEngine
-
-# 2. 의존성 준비, 솔루션 생성 및 Visual Studio 실행
 GenerateProjects.bat
-
-# 3. Development(기본), Debug, Shipping 또는 전체 구성 빌드
 BuildEngine.bat
-BuildEngine.bat Debug
-BuildEngine.bat Shipping
-BuildEngine.bat All
 ```
 
-`GenerateProjects.bat`은 툴체인과 의존성을 준비하고 `KnotEngine/Build/VS2022-x64/KnotEngine.sln`에 솔루션을 생성한 다음 Visual Studio에서 엽니다. Visual Studio를 열지 않고 프로젝트 파일만 생성하려면 `GenerateProjects.bat --no-open`을 사용하고, 무인 자동화에서는 `--no-pause`도 함께 지정합니다.
+`GenerateProjects.bat`은 `KnotEngine/Build/VS2022-x64/KnotEngine.sln`을 생성하고 Visual Studio를 엽니다. 솔루션만 생성하려면 `--no-open`을 사용합니다. 두 배치 스크립트 모두 무인 실행 시 `--no-pause`를 사용할 수 있습니다.
 
-생성된 `.sln`, `.vcxproj`, `.vcxproj.filters` 파일은 로컬 빌드 결과물이므로 저장소에 커밋하지 않습니다. `GenerateProjects.bat`은 최초 설정 또는 명시적인 프로젝트 재생성에 사용하고, 일반 빌드에는 `BuildEngine.bat`을 사용합니다.
+`BuildEngine.bat`의 기본 구성은 Development입니다. `Debug`, `Development`, `Shipping`으로 구성을 선택하거나 `All`로 세 구성을 모두 빌드할 수 있습니다. Visual Studio에서 **Editor** 프로젝트를 시작하거나 `KnotEngine/Bin/x64/<Configuration>/Editor.exe`를 실행합니다. 빌드 시 런타임 `Content`가 실행 파일 옆에 복사됩니다. 로그는 디버거 출력 창과 실행 파일 기준 `Saved/Logs/KnotEngine.log`에 기록됩니다.
 
-소스, 헤더, 콘텐츠, 설정, 셰이더 파일의 추가·삭제는 다음 빌드에서 자동으로 감지됩니다. Visual Studio 필터는 소스 디렉터리 구조를 따르며, CMake가 생성한 프리컴파일 헤더 파일은 `Generated/CMake` 아래에 격리됩니다.
+### 엔진 규약
 
-생성된 도구와 패키지 파일은 `KnotEngine/Intermediate` 아래에, Visual Studio 프로젝트 파일은 `KnotEngine/Build/VS2022-x64` 아래에 정리됩니다. 빌드 결과물은 `KnotEngine/Bin/x64/<Configuration>`에 생성됩니다.
+왼손 좌표계를 사용하며 **+X는 Forward**, **+Y는 Right**, **+Z는 Up**입니다. 월드 거리는 **미터(m)**, 회전 각도는 **도(degree)** 단위입니다. D3D는 Near 1, Far 0인 Reversed-Z를 사용합니다. 기본 깊이 포맷은 `D32_FLOAT`, 초기화 값은 0, 비교 함수는 `GreaterEqual`입니다.
 
-로그는 Visual Studio 출력 창과 `Saved/Logs/KnotEngine.log`에 기록됩니다.
+`Engine.dll`은 월드, 객체 및 리플렉션 시스템, 렌더링 인터페이스를 정의합니다. `Renderer.dll`은 해당 인터페이스를 D3D11로 구현하고, `Editor.exe`는 편집 UI를 제공하고 엔진을 시작합니다.
 
----
+자세한 내용은 [개발 규약](Docs/Conventions.md), [모듈 구성](Docs/Modules.md), [렌더링 아키텍처](Docs/Rendering-Architecture.md), [에셋 파이프라인](Docs/Asset-Pipeline-Architecture.md)을 참고하세요. Tick 스케줄링의 향후 변경은 [월드 실행 로드맵](Docs/World-Architecture-Roadmap.md)에 정리되어 있습니다. Direct3D 12 백엔드 전환은 장기 목표입니다.
 
-## 라이선스
+### 라이선스
 
 Knot Engine은 [MIT 라이선스](LICENSE)로 배포됩니다.
-
-엔진은 `Engine.dll`, `Renderer.dll`, `Editor.exe` 세 타깃으로 빌드합니다. Visual Studio의 시작 프로젝트는 `Editor`입니다. 초기화, 데이터 배치, PCH, 리플렉션과 DLL 메모리 계약은 [모듈 문서](Docs/Modules.md)를 참고하세요.

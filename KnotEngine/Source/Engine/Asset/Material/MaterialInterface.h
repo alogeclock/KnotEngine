@@ -8,7 +8,6 @@
 #include <span>
 
 class FMaterial;
-class FAssetManager;
 
 // Static Mesh Material Slot이 Base Material과 Material Instance를 동일하게 참조하기 위한 UObject 인터페이스다.
 UCLASS()
@@ -19,7 +18,6 @@ class ENGINE_API UMaterialInterface : public UAsset
 public:
 	EAssetType GetAssetType() const override { return EAssetType::Material; }
 	virtual const FMaterial* GetMaterial() const = 0;
-	uint64 GetRevision() const { return Revision; }
 
 	virtual void Copy(
 		TArray<FScalarMaterialParameter>& OutScalars,
@@ -31,12 +29,4 @@ public:
 	virtual const FTextureMaterialParameter* FindTextureParameter(const FName& Name) const = 0;
 
 	void PackMaterialConstants(std::span<const FMaterialParameterDesc> Parameters, uint32 ConstantBufferSize, TArray<uint8>& OutData) const;
-
-protected:
-	bool Initialize(const FAssetId& InAssetId, FString InAssetPath);
-	void AdvanceRevision();
-
-private:
-	friend class FAssetManager;
-	uint64 Revision = 0;
 };

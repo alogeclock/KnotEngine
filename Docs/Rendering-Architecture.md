@@ -132,7 +132,7 @@ KnotEngine/Source/
 |---|---|---|
 | `UWorld` | Level·Component와 Scene 수명 관리, Tick | GPU Resource와 Draw 실행 |
 | `UPrimitiveComponent` | Primitive 상태 추출, PrimitiveId 보관, 부분 명령 제출 | Proxy 주소와 GPU 객체 |
-| `FAssetManager` | Asset CPU 데이터와 Revision 관리, Resource Command 생성 | GPU Handle과 Draw 상태 |
+| `FAssetManager` | Asset 참조와 요청 Revision 관리, Resource Command 생성 | GPU Handle과 Draw 상태 |
 | `FScene` | Primitive Command 병합, RT Proxy 소유와 적용 | Asset CPU 데이터와 GPU Resource 소유 |
 | `FPrimitiveSceneProxy` | Render Thread 전용 Primitive 상태 | Component와 UObject 역참조 |
 | `FSceneViewFamily` | Scene, View 배열, 출력 Target, Show Flag 묶음 | Scene과 Target 소유권 |
@@ -278,16 +278,16 @@ Asset Resource는 Primitive와 분리하여 Asset별 Revision 단위로 갱신�
 | 명령 | 주요 데이터 | RT 결과 |
 |---|---|---|
 | `FStaticMeshResourceCommand` | AssetId, Revision, `shared_ptr<const FStaticMesh>` | `FStaticMeshResource`와 LOD별 Vertex/Index Buffer |
-| `FTextureResourceCommand` | AssetId, Revision, `shared_ptr<const FTexture>` | `FTextureResource`와 Texture Handle |
+| `FTextureResourceCommand` | AssetId, Revision, `unique_ptr<const FTexture>` | `FTextureResource`와 Texture Handle |
 | `FMaterialResourceCommand` | AssetId, Revision, Material 값, Parameter, Texture AssetId, Sampler | `FMaterialResource`와 Pipeline·binding |
 
-`FAssetManager`는 요청한 `AssetId + Revision`을 기억한다. 같은 Revision은 다시 전송하지 않고, 최초 요청이나 Revision 변경만 Pending Resource Command에 추가한다. Mesh Vertex/Index와 Texture Mip은 불변 버전의 소유 참조로 전달하고, Material 상태·파라미터는 기존처럼 Command에 값 복사한다. Material Revision은 CPU 값의 변경을 나타내며, Shader Hot Reload는 RT에서 마지막으로 적용한 Material 명령을 사용한다.
+`FAssetManager::RequestRenderResource()`는 세 타입에 공통으로 `RequestedRenderResources`를 조회한다. 같은 AssetId와 Revision의 요청은 성공으로 처리하고 명령을 중복 생성하지 않는다. 새 요청은 타입별 큐에 명령을 추가한 뒤에 기록한다. Material이 참조하는 Texture도 이 경로로 요청한다. Mesh 데이터는 공유하고 Texture Mip은 명령으로 소유권을 옮긴다. Material 상태와 파라미터는 값으로 복사한다. Material Revision은 CPU 값의 변경을 나타내며, Shader Hot Reload는 RT에서 마지막으로 적용한 Material 명령을 사용한다.
 
 `FRenderer`는 `FAssetId`를 키로 Resource를 `unique_ptr`로 소유한다. Map 재해시에도 Resource 주소가 유지되므로 Proxy와 Material binding의 비소유 포인터가 안정적이다.
 
-`UTexture2D`는 Desc와 Mip을 묶은 불변 `FTexture`를 소유한다. Texture Command는 같은 데이터의 소유 참조를 유지하고 RT는 업로드 후 CPU Mip을 Resource에 보관하지 않는다. 현재 D3D11은 생성 호출 안에서 초기 데이터를 소비한다.
+`FRenderer::UpdateResource()`는 Texture, Static Mesh, Material 순서로 타입별 명령을 처리한다. 이미 적용한 Revision 이하의 명령은 건너뛴다. `FTextureResourceCommand`는 이동으로 전달받는다. D3D11은 텍스처 생성 호출 안에서 초기 데이터를 소비하므로 함수가 반환될 때 명령과 함께 CPU Mip을 해제한다. `UTexture2D`와 `FTextureResource`에는 Mip 바이트가 남지 않는다.
 
-Mesh·Texture 공유 객체에는 UObject나 GPU 자원을 넣지 않는다. 게시 후 데이터를 수정하지 않으며 마지막 참조는 어느 스레드에서 해제되어도 CPU 메모리만 정리한다. GPU 자원 생성·파괴는 기존 RT 경로를 유지한다.
+Mesh·Texture CPU 데이터에는 UObject나 GPU 자원을 넣지 않는다. 게시 후 데이터를 수정하지 않으며 소유권이 어느 스레드에서 끝나더라도 CPU 메모리만 정리한다. GPU 자원 생성·파괴는 기존 RT 경로를 유지한다.
 
 ### Material Resource
 
@@ -510,9 +510,9 @@ Material 파라미터 편집 API는 아직 구현하지 않았다. 구현 시에
 
 | Revision 위치 | 의미 |
 |---|---|
-| `UMaterialInterface::Revision` | GT의 최신 CPU Material 데이터 세대 |
-| `FAssetManager` 요청 기록 | RT에 Command를 제출한 세대 |
-| `FMaterialResource::SourceRevision` | RT Resource에 성공적으로 적용된 세대 |
+| `UAsset::Revision` | GT의 최신 CPU 에셋 데이터 세대 |
+| `FAssetManager::RequestedRenderResources` | GT에서 마지막으로 명령을 큐에 넣은 세대 |
+| `GetSourceRevision()` | RT Resource에 성공적으로 적용된 세대 |
 
 Scalar, Vector와 Texture 파라미터는 연속으로 수정될 수 있으므로 매 변경마다 GT가 RT를 기다리지 않는다. RT는 기존 Resource 주소를 유지한 채 후보 생성 성공 후 내부 데이터를 교체한다. Pending 상태의 같은 Material Command를 최신 Revision과 값으로 병합하는 기능은 아직 구현하지 않았으며, 복구 가능한 비동기 실패를 지원할 때 RT 완료 결과와 함께 추가한다. 완료 결과에는 `AssetId`, Revision, 성공 여부와 진단 정보를 담아 GT에 반환하고, 실패한 Revision을 재요청할 수 있어야 한다.
 

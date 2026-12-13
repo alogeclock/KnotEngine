@@ -101,7 +101,7 @@ FPrimitiveRenderData UStaticMeshComponent::BuildPrimitiveRenderData(ERenderComma
 	if (HasRenderCommand(Type, ERenderCommandType::Mesh) && MeshAsset)
 	{
 		check(GAssetManager);
-		GAssetManager->RequestStaticMeshResource(*MeshAsset);
+		verify(GAssetManager->RequestRenderResource(*MeshAsset));
 		RenderData.MeshAssetId = MeshAsset->GetAssetId();
 		RenderData.LocalBounds = MeshAsset->GetMeshData()->GetLocalBounds();
 		RenderData.bLODEnable = bLODEnable;
@@ -120,8 +120,8 @@ FPrimitiveRenderData UStaticMeshComponent::BuildPrimitiveRenderData(ERenderComma
 				continue;
 			}
 			check(GAssetManager);
-			GAssetManager->RequestMaterialResource(*MaterialInterface);
-			RenderData.MaterialAssetIds.push_back(MaterialInterface->GetAssetId());
+			const bool bRequested = GAssetManager->RequestRenderResource(*MaterialInterface);
+			RenderData.MaterialAssetIds.push_back(bRequested ? MaterialInterface->GetAssetId() : FAssetId{});
 		}
 	}
 

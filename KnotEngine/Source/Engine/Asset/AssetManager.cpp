@@ -2,6 +2,7 @@
 
 #include "Asset/Asset/Asset.h"
 #include "Core/Assert.h"
+#include "Core/Log.h"
 #include "Object/ReferenceCollector.h"
 
 #include <utility>
@@ -209,60 +210,81 @@ UTexture2D* FAssetManager::FindTexture2D(const FAssetId& AssetId) const
 	return It != Textures.end() ? It->second.Get() : nullptr;
 }
 
-// Static Mesh의 Revision이 달라졌을 때만 렌더 리소스 갱신 명령을 쌓는다.
-void FAssetManager::RequestStaticMeshResource(const UStaticMesh& StaticMesh)
+// GT에서 AssetId별로 마지막에 큐에 넣은 세대를 기록한다. Material의 Texture 요청도 같은 경로를 거친다.
+bool FAssetManager::RequestRenderResource(UAsset& Asset)
 {
-	const FAssetId& AssetId = StaticMesh.GetAssetId();
-	const uint64 Revision = StaticMesh.GetRevision();
-	const auto Existing = RequestedStaticMeshRevisions.find(AssetId);
-	if (Existing != RequestedStaticMeshRevisions.end() && Existing->second == Revision)
+	const FAssetId& AssetId = Asset.GetAssetId();
+	const uint64 Revision = Asset.GetRevision();
+	check(AssetId.IsValid() && Revision != 0);
+	const auto Existing = RequestedRenderResources.find(AssetId);
+	if (Existing != RequestedRenderResources.end() && Existing->second.Revision == Revision)
 	{
-		return;
+		return true;
 	}
 
-	RequestedStaticMeshRevisions[AssetId] = Revision;
-	PendingStaticMeshResourceCommands.push_back({ AssetId, Revision, StaticMesh.GetMeshData() });
+	switch (Asset.GetAssetType())
+	{
+	case EAssetType::StaticMesh:
+	{
+		const auto& Mesh = static_cast<const UStaticMesh&>(Asset);
+		PendingStaticMeshResourceCommands.push_back({ AssetId, Revision, Mesh.GetMeshData() });
+		break;
+	}
+	case EAssetType::Texture2D:
+	{
+		auto Data = TakeTextureUpload(static_cast<UTexture2D&>(Asset));
+		if (!Data)
+		{
+			return false;
+		}
+		PendingTextureResourceCommands.push_back({ AssetId, Revision, std::move(Data) });
+		break;
+	}
+	case EAssetType::Material:
+	{
+		FMaterialResourceCommand Command;
+		Command.AssetId = AssetId;
+		Command.Revision = Revision;
+		if (!BuildMaterialResourceCommand(static_cast<const UMaterialInterface&>(Asset), Command))
+		{
+			KE_LOG(LogAssetManager, Error, "Material 리소스 명령 생성 실패. AssetPath={}", Asset.GetAssetPath());
+			return false;
+		}
+		PendingMaterialResourceCommands.push_back(std::move(Command));
+		break;
+	}
+	default:
+		KE_LOG(LogAssetManager, Error, "렌더 리소스를 지원하지 않는 에셋이다. AssetPath={}", Asset.GetAssetPath());
+		return false;
+	}
+
+	RequestedRenderResources[AssetId] = { &Asset, Revision };
+	return true;
 }
 
-// Texture의 Revision이 달라졌을 때만 해당 버전의 불변 데이터 소유 참조를 렌더 명령에 담는다.
-void FAssetManager::RequestTextureResource(const UTexture2D& Texture)
+// 최초 요청은 로드된 Mip을 넘기고, 리소스 초기화 후 재요청은 .kasset에서 다시 읽는다.
+std::unique_ptr<const FTexture> FAssetManager::TakeTextureUpload(UTexture2D& Texture)
 {
-	const FAssetId& AssetId = Texture.GetAssetId();
-	const uint64 Revision = Texture.GetRevision();
-	const auto Existing = RequestedTextureRevisions.find(AssetId);
-	if (Existing != RequestedTextureRevisions.end() && Existing->second == Revision)
+	auto Data = std::move(Texture.TextureData);
+	if (!Data)
 	{
-		return;
+		const FAssetData* Asset = AssetRegistry.FindAsset(Texture.GetAssetId());
+		if (Asset && Asset->Type == EAssetType::Texture2D)
+		{
+			Data = BinaryLoader.LoadTextureData(*Asset);
+		}
+		if (!Data || Data->Desc.Width != Texture.GetWidth() || Data->Desc.Height != Texture.GetHeight() ||
+			Data->Desc.MipCount != Texture.GetMipCount() || Data->Desc.Format != Texture.GetFormat() || Data->Desc.bSRGB != Texture.IsSRGB())
+		{
+			KE_LOG(LogAssetManager, Error, "Texture Mip 재로드 실패 또는 메타데이터 불일치. AssetPath={}", Texture.GetAssetPath());
+			return nullptr;
+		}
 	}
-
-	RequestedTextureRevisions[AssetId] = Revision;
-	PendingTextureResourceCommands.push_back({ AssetId, Revision, Texture.GetTextureData() });
-}
-
-// Material의 새 Revision만 렌더 명령으로 복사해 중복 제출을 막는다.
-void FAssetManager::RequestMaterialResource(UMaterialInterface& MaterialInterface)
-{
-	const FAssetId& AssetId = MaterialInterface.GetAssetId();
-	const uint64 Revision = MaterialInterface.GetRevision();
-
-	const auto Existing = RequestedMaterialResources.find(AssetId);
-	if (Existing != RequestedMaterialResources.end() && Existing->second.Revision == Revision)
-	{
-		return;
-	}
-
-	FMaterialResourceCommand Command;
-	if (!BuildMaterialResourceCommand(MaterialInterface, Revision, Command))
-	{
-		return;
-	}
-
-	RequestedMaterialResources[AssetId] = { &MaterialInterface, Revision };
-	PendingMaterialResourceCommands.push_back(std::move(Command));
+	return Data;
 }
 
 // 현재 GT Material 값을 지정한 렌더 리소스 세대의 명령으로 복사한다.
-bool FAssetManager::BuildMaterialResourceCommand(const UMaterialInterface& MaterialInterface, uint64 Revision, FMaterialResourceCommand& OutCommand)
+bool FAssetManager::BuildMaterialResourceCommand(const UMaterialInterface& MaterialInterface, FMaterialResourceCommand& OutCommand)
 {
 	const FMaterial* Material = MaterialInterface.GetMaterial();
 	if (!Material || !Material->IsValid())
@@ -270,8 +292,6 @@ bool FAssetManager::BuildMaterialResourceCommand(const UMaterialInterface& Mater
 		return false;
 	}
 
-	OutCommand.AssetId = MaterialInterface.GetAssetId();
-	OutCommand.Revision = Revision;
 	OutCommand.Material = *Material;
 	TArray<FTextureMaterialParameter> Textures;
 	MaterialInterface.Copy(OutCommand.ScalarParameters, OutCommand.VectorParameters, Textures);
@@ -282,10 +302,12 @@ bool FAssetManager::BuildMaterialResourceCommand(const UMaterialInterface& Mater
 		{
 			continue;
 		}
-		check(Parameter.Texture->IsA(UTexture2D::StaticClass()));
-		const auto& Texture = *static_cast<const UTexture2D*>(Parameter.Texture.Get());
-		RequestTextureResource(Texture);
-		OutCommand.Textures.push_back({ Parameter.Name, Texture.GetAssetId(), Parameter.Sampler });
+		if (!RequestRenderResource(*Parameter.Texture))
+		{
+			// 바인딩을 생략하면 Material Resource가 기본 흰색 텍스처를 사용한다.
+			continue;
+		}
+		OutCommand.Textures.push_back({ Parameter.Name, Parameter.Texture->GetAssetId(), Parameter.Sampler });
 	}
 	return true;
 }
@@ -307,9 +329,7 @@ void FAssetManager::DrainRenderResourceCommands(
 // Asset Resource 요청 세대와 아직 제출하지 않은 명령을 초기화한다.
 void FAssetManager::ResetRenderResourceRequests()
 {
-	RequestedStaticMeshRevisions.clear();
-	RequestedMaterialResources.clear();
-	RequestedTextureRevisions.clear();
+	RequestedRenderResources.clear();
 	PendingStaticMeshResourceCommands.clear();
 	PendingMaterialResourceCommands.clear();
 	PendingTextureResourceCommands.clear();
@@ -326,9 +346,9 @@ void FAssetManager::AddReferencedObjects(FReferenceCollector& Collector) const
 	{
 		Collector.AddReferencedObject(Entry.second);
 	}
-	for (const auto& [AssetId, Request] : RequestedMaterialResources)
+	for (const auto& [AssetId, Request] : RequestedRenderResources)
 	{
-		Collector.AddReferencedObject(Request.Material);
+		Collector.AddReferencedObject(Request.Asset);
 	}
 	for (const auto& Entry : Textures)
 	{

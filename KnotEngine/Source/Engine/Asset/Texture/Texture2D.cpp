@@ -1,41 +1,17 @@
 #include "Asset/Texture/Texture2D.h"
 
-#include <limits>
+#include <utility>
 
-// Texture 메타데이터와 Mip을 검증하고 하나의 불변 버전으로 게시한다.
-bool UTexture2D::Initialize(
-	const FAssetId& InAssetId,
-	FString InAssetPath,
-	uint32 InWidth,
-	uint32 InHeight,
-	ETextureFormat InFormat,
-	ETextureColorSpace InColorSpace,
-	TArray<FTextureMipData>&& InMips)
+// 검증된 업로드 데이터에서 상주할 메타데이터만 분리한다.
+bool UTexture2D::Initialize(const FAssetId& InAssetId, FString InAssetPath, std::unique_ptr<const FTexture> InData)
 {
-	if (InMips.empty() || InMips.size() > (std::numeric_limits<uint32>::max)())
-	{
-		return false;
-	}
-	for (const FTextureMipData& Mip : InMips)
-	{
-		if (Mip.Bytes.empty() || Mip.RowPitch == 0 || Mip.Bytes.size() > (std::numeric_limits<uint32>::max)())
-		{
-			return false;
-		}
-	}
-	if (!Super::Initialize(InAssetId, std::move(InAssetPath), InWidth, InHeight, static_cast<uint32>(InMips.size()), InFormat, InColorSpace))
+	const FTextureDesc& Desc = InData->Desc;
+	const ETextureColorSpace ColorSpace = Desc.bSRGB ? ETextureColorSpace::SRGB : ETextureColorSpace::Linear;
+	if (!Super::Initialize(InAssetId, std::move(InAssetPath), Desc.Width, Desc.Height, Desc.MipCount, Desc.Format, ColorSpace))
 	{
 		return false;
 	}
 
-	FTexture Texture;
-	Texture.Desc.Width = InWidth;
-	Texture.Desc.Height = InHeight;
-	Texture.Desc.MipCount = static_cast<uint32>(InMips.size());
-	Texture.Desc.Format = InFormat;
-	Texture.Desc.Usage = ETextureUsage::ShaderResource;
-	Texture.Desc.bSRGB = InColorSpace == ETextureColorSpace::SRGB;
-	Texture.Mips = std::move(InMips);
-	TextureData = std::make_shared<const FTexture>(std::move(Texture));
+	TextureData = std::move(InData);
 	return true;
 }

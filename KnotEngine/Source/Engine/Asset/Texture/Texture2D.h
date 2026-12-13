@@ -5,7 +5,7 @@
 
 class FAssetBinaryLoader;
 
-// 불변 Texture 데이터의 소유 참조를 유지한다. GPU Resource는 Renderer가 별도로 관리한다.
+// 최초 업로드 요청까지만 CPU Mip을 보관한다.
 UCLASS()
 class ENGINE_API UTexture2D final : public UTexture
 {
@@ -13,18 +13,11 @@ class ENGINE_API UTexture2D final : public UTexture
 
 public:
 	EAssetType GetAssetType() const override { return EAssetType::Texture2D; }
-	const std::shared_ptr<const FTexture>& GetTextureData() const { return TextureData; }
 
 private:
 	friend class FAssetBinaryLoader;
-	bool Initialize(
-		const FAssetId& InAssetId,
-		FString InAssetPath,
-		uint32 InWidth,
-		uint32 InHeight,
-		ETextureFormat InFormat,
-		ETextureColorSpace InColorSpace,
-		TArray<FTextureMipData>&& InMips);
+	friend class FAssetManager;
+	bool Initialize(const FAssetId& InAssetId, FString InAssetPath, std::unique_ptr<const FTexture> InData);
 
-	std::shared_ptr<const FTexture> TextureData;
+	std::unique_ptr<const FTexture> TextureData;
 };

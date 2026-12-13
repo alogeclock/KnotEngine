@@ -232,19 +232,19 @@ void FRenderSystem::Render(TArray<FScene*>&& Scenes, TArray<FSceneViewFamily>&& 
 #if KNOT_CPU_PROFILER_ENABLED
 		FCPUProfiler::BeginFrame(ECPUProfileThread::Render, 0.0f);
 #endif
-		for (const FTextureResourceCommand& Command : *TextureCommands)
+		for (FTextureResourceCommand& Command : *TextureCommands)
 		{
-			Renderer->UpdateTextureResource(Command);
+			Renderer->UpdateResource(std::move(Command));
 		}
 
 		for (FStaticMeshResourceCommand& Command : *StaticMeshCommands)
 		{
-			Renderer->UpdateStaticMeshResource(std::move(Command));
+			Renderer->UpdateResource(std::move(Command));
 		}
 
 		for (const FMaterialResourceCommand& Command : *MaterialCommands)
 		{
-			Renderer->UpdateMaterialResource(Command);
+			Renderer->UpdateResource(Command);
 		}
 
 		for (FSceneCommandBatch& Batch : *SceneBatches)

@@ -79,6 +79,8 @@ Load 요청
 
 현재 `FAssetManager`와 `FAssetBinaryLoader`는 Static Mesh, Material, Texture2D를 지원하며 Asset별 Cache와 타입별 Payload 검증을 제공한다.
 
+세 에셋은 `UAsset`에서 AssetId, AssetPath, Revision을 상속한다. Revision은 초기화 전에는 0이고 `UAsset::Initialize()` 성공 시 1이 된다. 기존 객체에 새 데이터를 반영하면 `AdvanceRevision()`을 호출한다. 경로 변경만으로는 Revision을 올리지 않는다.
+
 ## Static Mesh
 
 현재 구현된 Static Mesh의 소유 구조는 다음과 같다.
@@ -129,7 +131,7 @@ UMaterialInterface
 UTexture
 └─ UTexture2D
    ├─ 크기, Format과 sRGB 정보
-	└─ shared_ptr<const FTexture> (Desc + Mip)
+   └─ TextureData (최초 요청 전까지 unique_ptr<const FTexture>)
 
 FRenderer
 └─ Texture Resource Cache
@@ -146,9 +148,9 @@ FRenderer
 
 Texture는 다음 계층으로 관리한다.
 
-Texture의 원본 PNG 같은 Source 파일은 Editor Import 입력이다. Runtime은 플랫폼에 맞게 변환된 `.kasset` Mip Payload를 읽는다. `UTexture2D`는 불변 `FTexture`의 소유 참조와 Revision을 유지한다. `FTextureResourceCommand`는 Desc와 Mip을 같은 버전의 `shared_ptr<const FTexture>`로 전달한다. Renderer가 GPU `FTextureResource`를 생성하면 RT는 CPU Mip을 Resource에 보관하지 않는다. Material은 Texture UObject나 복사된 GPU Handle 대신 Renderer가 안정적으로 소유하는 `FTextureResource`를 참조한다.
+`UTexture2D`는 크기, Format, 색 공간, Mip 수와 Revision을 유지한다. 처음 GPU 리소스를 요청하면 `TextureData`의 `unique_ptr<const FTexture>`를 `FTextureResourceCommand`로 이동한다. RT에서 업로드가 끝나면 명령과 함께 CPU Mip을 해제한다. Material은 Renderer가 소유하는 `FTextureResource`를 참조한다.
 
-공유하는 `FStaticMesh`와 `FTexture`에는 GPU 자원과 UObject 참조를 넣지 않는다. 게시 이후의 수정 가능한 접근은 허용하지 않으며, 데이터 변경은 새 버전으로 교체한다. UObject의 수명은 기존 GT·GC 규칙을 따르고 CPU 데이터는 마지막 `shared_ptr`가 해제될 때 정리된다.
+리소스 요청 기록을 초기화한 뒤 다시 요청하면 GT에서 Asset ID로 `.kasset`을 찾아 Mip을 다시 읽는다. 파일을 읽을 수 없거나 메타데이터가 기존 Texture와 다르면 오류를 기록하고 해당 Material 파라미터에는 기본 흰색 텍스처를 사용한다.
 
 ## Skeletal Mesh와 Skeleton
 
@@ -226,9 +228,9 @@ Renderer::GetOrCreate Resource
 GPU Resource
 ```
 
-Static Mesh, Texture, Material의 GPU 대응 객체는 각각 `FStaticMeshResource`, `FTextureResource`, `FMaterialResource`로 통일한다. 세 Cache는 모두 영속 `FAssetId`를 Key로 사용하고 Resource가 기록한 `SourceRevision`과 Asset Revision이 다를 때 같은 Resource 인스턴스를 갱신한다. GPU Resource의 생성과 해제는 Render Thread에서만 수행한다.
+Static Mesh, Texture, Material의 GPU 대응 객체는 각각 `FStaticMeshResource`, `FTextureResource`, `FMaterialResource`로 통일한다. 세 Cache는 모두 영속 `FAssetId`를 Key로 사용하고 명령의 Revision이 Resource의 `SourceRevision`보다 클 때 같은 Resource 인스턴스를 갱신한다. GPU Resource의 생성과 해제는 Render Thread에서만 수행한다.
 
-Resource Cache는 Asset 주소를 Key로 사용하지 않으며 Resource도 UObject를 소유하지 않는다. `FAssetManager`는 Asset ID와 Revision별 Resource Command를 한 번만 만들고, Mesh Vertex/Index와 Texture Mip은 이 명령에 불변 버전의 소유 참조로 담고, Material 상태·파라미터만 값 복사한다. Primitive Command는 Mesh와 Material Asset ID만 전달한다. 기본 Material과 White Texture는 유효하지 않은 Asset ID를 Cache Key로 사용하는 대신 Renderer의 명시적인 기본 Resource로 소유한다.
+Resource Cache는 Asset 주소를 Key로 사용하지 않으며 Resource도 UObject를 소유하지 않는다. `FAssetManager::RequestRenderResource()`는 Asset ID와 Revision별로 Resource Command를 한 번만 만든다. Mesh 데이터는 공유하고 Texture Mip은 명령으로 소유권을 옮긴다. Material 상태와 파라미터는 값으로 복사한다. Primitive Command는 Mesh와 Material Asset ID만 전달한다. 기본 Material과 White Texture는 유효하지 않은 Asset ID를 Cache Key로 사용하는 대신 Renderer의 명시적인 기본 Resource로 소유한다.
 
 GPU Handle은 Asset UObject의 생존만으로 안전해지는 것이 아니다. Renderer Cache는 Asset UObject와 Render Device보다 먼저 비워야 하며, D3D12 도입 후에는 GPU 작업 완료를 확인한 뒤 지연 해제해야 한다.
 

@@ -3,6 +3,7 @@
 #include "EngineAPI.h"
 
 #include "Core/CoreTypes.h"
+#include <memory>
 
 class UStaticMesh;
 class UMaterial;
@@ -10,6 +11,7 @@ class UTexture2D;
 class FAssetManager;
 struct FAssetData;
 struct FAssetFileHeader;
+struct FTexture;
 class FMemoryReader;
 enum class EAssetType : uint32;
 
@@ -20,6 +22,7 @@ public:
 	UStaticMesh* LoadStaticMesh(const FAssetData& Asset, FAssetManager& AssetManager) const;
 	UMaterial* LoadMaterial(const FAssetData& Asset, FAssetManager& AssetManager) const;
 	UTexture2D* LoadTexture2D(const FAssetData& Asset) const;
+	std::unique_ptr<const FTexture> LoadTextureData(const FAssetData& Asset) const;
 
 private:
 	static TArray<uint8> LoadAssetFile(const FAssetData& Asset);

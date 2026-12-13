@@ -51,17 +51,40 @@ bool FAssetBinaryLoader::ReadAssetHeader(
 		OutHeader.PayloadSize == FileSize - sizeof(FAssetFileHeader);
 }
 
-// Texture2D Payload의 Mip과 Color Space 정보를 역직렬화한다.
+// 첫 업로드에 사용할 Mip과 함께 Texture Asset을 생성한다.
 UTexture2D* FAssetBinaryLoader::LoadTexture2D(const FAssetData& Asset) const
+{
+	auto Data = LoadTextureData(Asset);
+
+	if (!Data)
+	{
+		return nullptr;
+	}
+
+	UTexture2D* Texture = NewObject<UTexture2D>();
+
+	if (!Texture->Initialize(Asset.AssetId, Asset.AssetPath, std::move(Data)))
+	{
+		GUObjectManager.Destroy(Texture);
+		return nullptr;
+	}
+
+	return Texture;
+}
+
+// GPU 리소스를 다시 생성할 때도 UObject를 추가로 만들지 않고 같은 검증 경로를 사용한다.
+std::unique_ptr<const FTexture> FAssetBinaryLoader::LoadTextureData(const FAssetData& Asset) const
 {
 	const TArray<uint8> FileBytes = LoadAssetFile(Asset);
 	FMemoryReader Reader(FileBytes);
+
 	FAssetFileHeader AssetHeader = {};
 	if (!ReadAssetHeader(Reader, FileBytes.size(), Asset, EAssetType::Texture2D, AssetHeader) ||
 		AssetHeader.PayloadVersion != FTexture2DPayloadHeader::CurrentVersion)
 	{
 		return nullptr;
 	}
+
 	FTexture2DPayloadHeader Header = {};
 	Reader << Header;
 	if (Reader.HasError() || Header.Width == 0 || Header.Height == 0 || Header.MipCount == 0 || Header.MipCount > 32 ||
@@ -85,23 +108,28 @@ UTexture2D* FAssetBinaryLoader::LoadTexture2D(const FAssetData& Asset) const
 		Mip.Bytes.resize(MipHeader.DataSize);
 		Mip.RowPitch = MipHeader.RowPitch;
 		Reader.Serialize(Mip.Bytes.data(), static_cast<int64>(Mip.Bytes.size()));
+
 		if (Reader.HasError())
 		{
 			return nullptr;
 		}
+
 		Mips.push_back(std::move(Mip));
 	}
+
 	if (Reader.HasError() || Reader.CanSerialize(1))
 	{
 		return nullptr;
 	}
 
-	UTexture2D* Texture = NewObject<UTexture2D>();
-	if (!Texture->Initialize(AssetHeader.AssetId, Asset.AssetPath, Header.Width, Header.Height, Header.Format, Header.ColorSpace, std::move(Mips)))
-	{
-		GUObjectManager.Destroy(Texture);
-		return nullptr;
-	}
+	auto Texture = std::make_unique<FTexture>();
+	Texture->Desc.Width = Header.Width;
+	Texture->Desc.Height = Header.Height;
+	Texture->Desc.MipCount = Header.MipCount;
+	Texture->Desc.Format = Header.Format;
+	Texture->Desc.Usage = ETextureUsage::ShaderResource;
+	Texture->Desc.bSRGB = Header.ColorSpace == ETextureColorSpace::SRGB;
+	Texture->Mips = std::move(Mips);
 	return Texture;
 }
 
@@ -112,18 +140,21 @@ UMaterial* FAssetBinaryLoader::LoadMaterial(const FAssetData& Asset, FAssetManag
 	const TArray<uint8> FileBytes = LoadAssetFile(Asset);
 	FMemoryReader Reader(FileBytes);
 	FAssetFileHeader AssetHeader = {};
+
 	if (!ReadAssetHeader(Reader, FileBytes.size(), Asset, EAssetType::Material, AssetHeader) ||
 		AssetHeader.PayloadVersion != FMaterialPayloadHeader::CurrentVersion)
 	{
 		KE_LOG(LogAssetBinaryLoader, Error, "Material Header 검증에 실패했다. AssetPath={}, FileSize={}", AssetPath, FileBytes.size());
 		return nullptr;
 	}
+
 	FMaterialPayloadHeader Header = {};
 	FShaderKey VertexShader;
 	FShaderKey PixelShader;
 	Reader << Header;
 	Reader << VertexShader;
 	Reader << PixelShader;
+
 	if (Reader.HasError() ||
 		Header.BlendMode > EMaterialBlendMode::Translucent || Header.DepthMode > EDepthMode::Disabled || Header.CullMode > ECullMode::Back ||
 		Header.ScalarParameterCount > 65535 || Header.VectorParameterCount > 65535 || Header.TextureParameterCount > 65535)
@@ -138,6 +169,7 @@ UMaterial* FAssetBinaryLoader::LoadMaterial(const FAssetData& Asset, FAssetManag
 	Scalars.reserve(Header.ScalarParameterCount);
 	Vectors.reserve(Header.VectorParameterCount);
 	Textures.reserve(Header.TextureParameterCount);
+
 	for (uint32 Index = 0; Index < Header.ScalarParameterCount; ++Index)
 	{
 		FString Name;
@@ -150,6 +182,7 @@ UMaterial* FAssetBinaryLoader::LoadMaterial(const FAssetData& Asset, FAssetManag
 		}
 		Scalars.push_back({ FName(Name), Value });
 	}
+
 	for (uint32 Index = 0; Index < Header.VectorParameterCount; ++Index)
 	{
 		FString Name;
@@ -162,6 +195,7 @@ UMaterial* FAssetBinaryLoader::LoadMaterial(const FAssetData& Asset, FAssetManag
 		}
 		Vectors.push_back({ FName(Name), Value });
 	}
+
 	for (uint32 Index = 0; Index < Header.TextureParameterCount; ++Index)
 	{
 		FString Name;
@@ -176,13 +210,16 @@ UMaterial* FAssetBinaryLoader::LoadMaterial(const FAssetData& Asset, FAssetManag
 		{
 			return nullptr;
 		}
+
 		UTexture2D* Texture = AssetManager.LoadTexture2D(TextureId);
 		if (!Texture)
 		{
 			return nullptr;
 		}
+
 		Textures.push_back({ FName(Name), Texture, Sampler });
 	}
+
 	if (Reader.HasError() || Reader.CanSerialize(1))
 	{
 		KE_LOG(LogAssetBinaryLoader, Error, "Material Payload 크기 검증에 실패했다. AssetPath={}", AssetPath);
@@ -195,6 +232,7 @@ UMaterial* FAssetBinaryLoader::LoadMaterial(const FAssetData& Asset, FAssetManag
 		KE_LOG(LogAssetBinaryLoader, Error, "Material Render Definition 초기화에 실패했다. AssetPath={}", AssetPath);
 		return nullptr;
 	}
+
 	UMaterial* Material = NewObject<UMaterial>();
 	if (!Material->Initialize(AssetHeader.AssetId, AssetPath, std::move(RenderMaterial), std::move(Scalars), std::move(Vectors), std::move(Textures)))
 	{
@@ -202,6 +240,7 @@ UMaterial* FAssetBinaryLoader::LoadMaterial(const FAssetData& Asset, FAssetManag
 		GUObjectManager.Destroy(Material);
 		return nullptr;
 	}
+
 	return Material;
 }
 
@@ -212,12 +251,14 @@ UStaticMesh* FAssetBinaryLoader::LoadStaticMesh(const FAssetData& Asset, FAssetM
 	const TArray<uint8> FileBytes = LoadAssetFile(Asset);
 	FMemoryReader Reader(FileBytes);
 	FAssetFileHeader AssetHeader = {};
+
 	if (!ReadAssetHeader(Reader, FileBytes.size(), Asset, EAssetType::StaticMesh, AssetHeader) ||
 		(AssetHeader.PayloadVersion != FStaticMeshPayloadHeader::CurrentVersion &&
 		 AssetHeader.PayloadVersion != FStaticMeshPayloadHeader::LegacyCentimeterVersion))
 	{
 		return nullptr;
 	}
+
 	FStaticMeshPayloadHeader Header = {};
 	Reader << Header;
 	if (Reader.HasError() || Header.VertexStride != sizeof(FStaticMeshVertex) || Header.LODCount == 0 ||
@@ -234,16 +275,20 @@ UStaticMesh* FAssetBinaryLoader::LoadStaticMesh(const FAssetData& Asset, FAssetM
 		FAssetId MaterialId;
 		Reader << SlotName;
 		Reader << MaterialId;
+
 		if (Reader.HasError() || SlotName.empty())
 		{
 			return nullptr;
 		}
+
 		UMaterial* Material = MaterialId.IsValid() ? AssetManager.LoadMaterial(MaterialId) : nullptr;
+
 		if (MaterialId.IsValid() && !Material)
 		{
 			KE_LOG(LogAssetBinaryLoader, Error, "Static Mesh Material을 불러오지 못했다. AssetPath={}, MaterialId={}", AssetPath, MaterialId.ToString());
 			return nullptr;
 		}
+
 		Materials.push_back({ FName(SlotName), Material });
 	}
 
@@ -252,13 +297,16 @@ UStaticMesh* FAssetBinaryLoader::LoadStaticMesh(const FAssetData& Asset, FAssetM
 	{
 		FStaticMeshLODPayloadHeader LODHeader = {};
 		Reader << LODHeader;
+
 		if (Reader.HasError() || LODHeader.VertexCount == 0 || LODHeader.SectionCount == 0 ||
 			!Reader.CanSerialize(static_cast<int64>(LODHeader.VertexCount) * sizeof(FStaticMeshVertex)))
 		{
 			return nullptr;
 		}
+
 		TArray<FStaticMeshVertex> Vertices(LODHeader.VertexCount);
 		Reader.Serialize(Vertices.data(), static_cast<int64>(Vertices.size() * sizeof(FStaticMeshVertex)));
+
 		if (AssetHeader.PayloadVersion == FStaticMeshPayloadHeader::LegacyCentimeterVersion)
 		{
 			for (FStaticMeshVertex& Vertex : Vertices)
@@ -266,22 +314,28 @@ UStaticMesh* FAssetBinaryLoader::LoadStaticMesh(const FAssetData& Asset, FAssetM
 				Vertex.Position *= 0.01f;
 			}
 		}
+
 		if (Reader.HasError() || !Reader.CanSerialize(static_cast<int64>(LODHeader.IndexCount) * sizeof(uint32)))
 		{
 			return nullptr;
 		}
+
 		TArray<uint32> Indices(LODHeader.IndexCount);
 		Reader.Serialize(Indices.data(), static_cast<int64>(Indices.size() * sizeof(uint32)));
+
 		if (Reader.HasError() || !Reader.CanSerialize(static_cast<int64>(LODHeader.SectionCount) * sizeof(FStaticMeshSection)))
 		{
 			return nullptr;
 		}
+
 		TArray<FStaticMeshSection> Sections(LODHeader.SectionCount);
 		Reader.Serialize(Sections.data(), static_cast<int64>(Sections.size() * sizeof(FStaticMeshSection)));
+
 		if (Reader.HasError())
 		{
 			return nullptr;
 		}
+
 		for (uint32 Index : Indices)
 		{
 			if (Index >= Vertices.size())
@@ -289,6 +343,7 @@ UStaticMesh* FAssetBinaryLoader::LoadStaticMesh(const FAssetData& Asset, FAssetM
 				return nullptr;
 			}
 		}
+
 		for (const FStaticMeshSection& Section : Sections)
 		{
 			if (Section.FirstIndex > Indices.size() || Section.IndexCount > Indices.size() - Section.FirstIndex || Section.MaterialIndex >= Materials.size())
@@ -296,11 +351,13 @@ UStaticMesh* FAssetBinaryLoader::LoadStaticMesh(const FAssetData& Asset, FAssetM
 				return nullptr;
 			}
 		}
+
 		if (!MeshData.AddLOD(Vertices, Indices, Sections))
 		{
 			return nullptr;
 		}
 	}
+
 	if (Reader.HasError() || Reader.CanSerialize(1))
 	{
 		return nullptr;
@@ -312,5 +369,6 @@ UStaticMesh* FAssetBinaryLoader::LoadStaticMesh(const FAssetData& Asset, FAssetM
 		GUObjectManager.Destroy(Mesh);
 		return nullptr;
 	}
+
 	return Mesh;
 }

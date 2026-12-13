@@ -82,7 +82,6 @@ public:
 	ETextureFormat GetFormat() const { return Format; }
 	ETextureColorSpace GetColorSpace() const { return ColorSpace; }
 	bool IsSRGB() const { return ColorSpace == ETextureColorSpace::SRGB; }
-	uint64 GetRevision() const { return Revision; }
 
 protected:
 	bool Initialize(
@@ -101,5 +100,4 @@ private:
 
 	ETextureFormat Format = ETextureFormat::RGBA8UNorm;
 	ETextureColorSpace ColorSpace = ETextureColorSpace::Linear;
-	uint64 Revision = 0;
 };

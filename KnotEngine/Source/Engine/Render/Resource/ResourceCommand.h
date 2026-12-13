@@ -16,12 +16,12 @@ struct ENGINE_API FStaticMeshResourceCommand
 	std::shared_ptr<const FStaticMesh> Mesh;
 };
 
-// Texture Asset의 한 Revision에 해당하는 불변 Desc와 Mip의 소유 참조를 전달한다.
+// 업로드가 끝날 때까지 불변 Desc와 Mip을 단독 소유한다.
 struct ENGINE_API FTextureResourceCommand
 {
 	FAssetId AssetId;
 	uint64 Revision = 0;
-	std::shared_ptr<const FTexture> Texture;
+	std::unique_ptr<const FTexture> Texture;
 };
 
 // Material Parameter가 참조하는 Texture와 Sampler 값이다.

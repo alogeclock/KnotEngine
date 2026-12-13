@@ -58,9 +58,9 @@ public:
 	TArray<FShaderKey> GetShaderKeysForSource(const FString& SourcePath) const;
 	bool ReloadShaders(const TArray<FShaderReloadEntry>& Compiled, FString& Diagnostics);
 	
-	void UpdateMaterialResource(const FMaterialResourceCommand& Command);
-	void UpdateStaticMeshResource(FStaticMeshResourceCommand&& Command);
-	void UpdateTextureResource(const FTextureResourceCommand& Command);
+	void UpdateResource(const FMaterialResourceCommand& Command);
+	void UpdateResource(FStaticMeshResourceCommand&& Command);
+	void UpdateResource(FTextureResourceCommand Command);
 
 	FMaterialResource* FindMaterialResource(const FAssetId& AssetId) const;
 	FStaticMeshResource* FindStaticMeshResource(const FAssetId& AssetId) const;

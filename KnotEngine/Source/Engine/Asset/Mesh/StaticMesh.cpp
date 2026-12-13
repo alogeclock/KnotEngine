@@ -73,14 +73,13 @@ const FStaticMeshLOD& FStaticMesh::GetLOD(SIZE_T LODIndex) const
 
 bool UStaticMesh::Initialize(const FAssetId& InAssetId, FString InAssetPath, FStaticMesh&& InMeshData, TArray<FStaticMaterial>&& InStaticMaterials)
 {
-	if (!InMeshData.IsValid() || !InitializeAsset(InAssetId, std::move(InAssetPath)))
+	if (!InMeshData.IsValid() || !Super::Initialize(InAssetId, std::move(InAssetPath)))
 	{
 		return false;
 	}
 
 	MeshData = std::make_shared<const FStaticMesh>(std::move(InMeshData));
 	StaticMaterials = std::move(InStaticMaterials);
-	Revision = 1;
 
 	if (StaticMaterials.empty())
 	{
@@ -104,7 +103,7 @@ bool UStaticMesh::Reload(std::shared_ptr<const FStaticMesh> InMeshData, TArray<F
 	{
 		StaticMaterials.push_back({ FName("Default"), nullptr });
 	}
-	++Revision;
+	AdvanceRevision();
 	return true;
 }
 
