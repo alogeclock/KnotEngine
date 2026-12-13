@@ -7,3 +7,5 @@
 *.hlsl text eol=lf
 *.usf  text eol=lf
 *.ush  text eol=lf
+
+*.kasset binary

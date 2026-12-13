@@ -99,7 +99,7 @@ Archive는 Byte 이동과 공통 오류 상태만 담당한다. Asset별 Count �
 
 ### Asset Container와 Payload
 
-모든 `.kasset`은 공통 `FAssetFileHeader` 뒤에 Asset별 Payload를 저장한다.
+모든 `.kasset`은 40바이트의 비압축 `FAssetFileHeader` 뒤에 Asset별 Payload를 저장한다. Registry는 본문을 풀지 않고 헤더에서 타입과 ID를 읽는다.
 
 ```text
 FAssetFileHeader
@@ -110,10 +110,15 @@ FAssetFileHeader
 ├─ PayloadSize
 └─ FAssetId
 
-Asset Payload
+Zstd Frame (Container v3)
+└─ Asset Payload
 ```
 
-`ContainerVersion`은 공통 Container 구조의 변경을, `PayloadVersion`은 특정 Asset 형식의 변경을 나타낸다. Loader는 기대한 Asset Type과 Version을 확인하고, 선언된 Payload 크기가 실제 파일 크기와 정확히 일치하는지 검증한다. 이전 형식의 호환 Loader는 두지 않으며 형식이 변경되면 `.kasset`을 다시 생성한다.
+`ContainerVersion`은 공통 저장 형식을, `PayloadVersion`은 압축 해제 후의 에셋별 데이터 형식을 나타낸다. `PayloadSize`는 파일에서 헤더를 제외한 바이트 수다.
+
+현재 컨테이너 버전(v3)만 지원한다. Mesh, Material, Texture 본문은 각각 Zstd Level 3으로 압축한다. 프레임 하나에 원본 크기와 체크섬을 포함하며 압축 전 본문은 최대 1 GiB다. Texture의 BC7 블록과 Mip 구성은 그대로 유지한다.
+
+Loader는 헤더의 ID, 타입, 버전과 파일 크기를 확인한다. 프레임의 길이와 원본 크기를 검증한 뒤 메모리에서 압축을 해제하고 에셋별로 역직렬화한다. 지원하지 않는 버전이나 손상된 프레임은 로드를 중단한다.
 
 `FAssetId`는 `.kasset`을 처음 생성할 때 발급되는 128-bit 영속 ID다. 이름 변경, 폴더 이동과 Reimport에서는 기존 ID를 유지하고 Asset 복제에서는 새 ID를 발급한다. `FAssetRegistry`는 ID와 현재 논리 경로를 양방향으로 인덱싱하므로 경로가 바뀌어도 참조를 복원할 수 있다.
 

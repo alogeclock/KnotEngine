@@ -9,14 +9,14 @@
 #include "Core/Log.h"
 #include "Core/Archive/MemoryArchive.h"
 
+#include <zstd.h>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <limits>
 
 // TODO: 대용량 에셋의 메모리 사용량과 부분 로딩 요구가 확인되면 파일 스트리밍 Archive를 도입한다.
 // FFileReader/FFileWriter 설계 시 Seek/Tell, 범위 검증, 비동기 I/O 및 임시 파일을 통한 안전한 저장 정책을 함께 정의한다.
-TArray<uint8> FAssetBinaryLoader::LoadAssetFile(const FAssetData& Asset)
+TArray<uint8> FAssetBinaryLoader::LoadAssetPayload(const FAssetData& Asset, EAssetType ExpectedType, FAssetFileHeader& OutHeader)
 {
 	if (!Asset.AssetId.IsValid() || !Asset.HasBinaryFile())
 	{
@@ -28,27 +28,51 @@ TArray<uint8> FAssetBinaryLoader::LoadAssetFile(const FAssetData& Asset)
 		return {};
 	}
 	const std::streamoff FileSize = Stream.tellg();
-	if (FileSize <= 0 || static_cast<uint64>(FileSize) > (std::numeric_limits<SIZE_T>::max)())
+	if (FileSize <= static_cast<std::streamoff>(sizeof(OutHeader)))
 	{
 		return {};
 	}
-	TArray<uint8> Bytes(static_cast<SIZE_T>(FileSize));
 	Stream.seekg(0, std::ios::beg);
-	return Stream.read(reinterpret_cast<char*>(Bytes.data()), FileSize) ? std::move(Bytes) : TArray<uint8>{};
-}
-
-bool FAssetBinaryLoader::ReadAssetHeader(
-	FMemoryReader& Reader,
-	SIZE_T FileSize,
-	const FAssetData& Asset,
-	EAssetType ExpectedType,
-	FAssetFileHeader& OutHeader)
-{
+	TStaticArray<uint8, sizeof(FAssetFileHeader)> HeaderBytes;
+	if (!Stream.read(reinterpret_cast<char*>(HeaderBytes.data()), HeaderBytes.size()))
+	{
+		return {};
+	}
+	FMemoryReader Reader(HeaderBytes);
 	Reader << OutHeader;
-	return !Reader.HasError() && std::memcmp(OutHeader.Magic, FAssetFileHeader::MagicValue, sizeof(OutHeader.Magic)) == 0 &&
-		OutHeader.ContainerVersion == FAssetFileHeader::CurrentVersion && OutHeader.AssetType == ExpectedType &&
-		OutHeader.AssetId == Asset.AssetId && FileSize >= sizeof(FAssetFileHeader) &&
-		OutHeader.PayloadSize == FileSize - sizeof(FAssetFileHeader);
+	if (Reader.HasError() || std::memcmp(OutHeader.Magic, FAssetFileHeader::MagicValue, sizeof(OutHeader.Magic)) != 0 ||
+		OutHeader.ContainerVersion != FAssetFileHeader::CurrentVersion || OutHeader.AssetType != ExpectedType || OutHeader.AssetId != Asset.AssetId ||
+		OutHeader.PayloadSize != static_cast<uint64>(FileSize) - sizeof(OutHeader))
+	{
+		KE_LOG(LogAssetBinaryLoader, Error, ".kasset 헤더 검증 실패. AssetPath={}", Asset.AssetPath);
+		return {};
+	}
+
+	const SIZE_T Size = OutHeader.PayloadSize;
+	if (Size > ZSTD_compressBound(FAssetFileHeader::MaxDecodedSize))
+	{
+		KE_LOG(LogAssetBinaryLoader, Error, "Zstd 프레임 크기 초과. AssetPath={}", Asset.AssetPath);
+		return {};
+	}
+	auto Compressed = std::make_unique_for_overwrite<uint8[]>(Size);
+	if (!Stream.read(reinterpret_cast<char*>(Compressed.get()), Size))
+	{
+		return {};
+	}
+	const uint64 DecodedSize = ZSTD_getFrameContentSize(Compressed.get(), Size);
+	if (DecodedSize == 0 || DecodedSize > FAssetFileHeader::MaxDecodedSize || ZSTD_findFrameCompressedSize(Compressed.get(), Size) != Size)
+	{
+		KE_LOG(LogAssetBinaryLoader, Error, "Zstd 프레임 검증 실패. AssetPath={}", Asset.AssetPath);
+		return {};
+	}
+	TArray<uint8> Payload(DecodedSize);
+	const SIZE_T Result = ZSTD_decompress(Payload.data(), Payload.size(), Compressed.get(), Size);
+	if (ZSTD_isError(Result) || Result != DecodedSize)
+	{
+		KE_LOG(LogAssetBinaryLoader, Error, "Zstd 압축 해제 실패. AssetPath={}, Error={}", Asset.AssetPath, ZSTD_getErrorName(Result));
+		return {};
+	}
+	return Payload;
 }
 
 // 첫 업로드에 사용할 Mip과 함께 Texture Asset을 생성한다.
@@ -75,16 +99,14 @@ UTexture2D* FAssetBinaryLoader::LoadTexture2D(const FAssetData& Asset) const
 // GPU 리소스를 다시 생성할 때도 UObject를 추가로 만들지 않고 같은 검증 경로를 사용한다.
 std::unique_ptr<const FTexture> FAssetBinaryLoader::LoadTextureData(const FAssetData& Asset) const
 {
-	const TArray<uint8> FileBytes = LoadAssetFile(Asset);
-	FMemoryReader Reader(FileBytes);
-
 	FAssetFileHeader AssetHeader = {};
-	if (!ReadAssetHeader(Reader, FileBytes.size(), Asset, EAssetType::Texture2D, AssetHeader) ||
-		AssetHeader.PayloadVersion != FTexture2DPayloadHeader::CurrentVersion)
+	const TArray<uint8> Payload = LoadAssetPayload(Asset, EAssetType::Texture2D, AssetHeader);
+	if (Payload.empty() || AssetHeader.PayloadVersion != FTexture2DPayloadHeader::CurrentVersion)
 	{
 		return nullptr;
 	}
 
+	FMemoryReader Reader(Payload);
 	FTexture2DPayloadHeader Header = {};
 	Reader << Header;
 	if (Reader.HasError() || Header.Width == 0 || Header.Height == 0 || Header.MipCount == 0 || Header.MipCount > 32 ||
@@ -137,17 +159,15 @@ std::unique_ptr<const FTexture> FAssetBinaryLoader::LoadTextureData(const FAsset
 UMaterial* FAssetBinaryLoader::LoadMaterial(const FAssetData& Asset, FAssetManager& AssetManager) const
 {
 	const FString& AssetPath = Asset.AssetPath;
-	const TArray<uint8> FileBytes = LoadAssetFile(Asset);
-	FMemoryReader Reader(FileBytes);
 	FAssetFileHeader AssetHeader = {};
-
-	if (!ReadAssetHeader(Reader, FileBytes.size(), Asset, EAssetType::Material, AssetHeader) ||
-		AssetHeader.PayloadVersion != FMaterialPayloadHeader::CurrentVersion)
+	const TArray<uint8> Payload = LoadAssetPayload(Asset, EAssetType::Material, AssetHeader);
+	if (Payload.empty() || AssetHeader.PayloadVersion != FMaterialPayloadHeader::CurrentVersion)
 	{
-		KE_LOG(LogAssetBinaryLoader, Error, "Material Header 검증에 실패했다. AssetPath={}, FileSize={}", AssetPath, FileBytes.size());
+		KE_LOG(LogAssetBinaryLoader, Error, "Material Header 검증에 실패했다. AssetPath={}", AssetPath);
 		return nullptr;
 	}
 
+	FMemoryReader Reader(Payload);
 	FMaterialPayloadHeader Header = {};
 	FShaderKey VertexShader;
 	FShaderKey PixelShader;
@@ -248,17 +268,16 @@ UMaterial* FAssetBinaryLoader::LoadMaterial(const FAssetData& Asset, FAssetManag
 UStaticMesh* FAssetBinaryLoader::LoadStaticMesh(const FAssetData& Asset, FAssetManager& AssetManager) const
 {
 	const FString& AssetPath = Asset.AssetPath;
-	const TArray<uint8> FileBytes = LoadAssetFile(Asset);
-	FMemoryReader Reader(FileBytes);
 	FAssetFileHeader AssetHeader = {};
-
-	if (!ReadAssetHeader(Reader, FileBytes.size(), Asset, EAssetType::StaticMesh, AssetHeader) ||
+	const TArray<uint8> Payload = LoadAssetPayload(Asset, EAssetType::StaticMesh, AssetHeader);
+	if (Payload.empty() ||
 		(AssetHeader.PayloadVersion != FStaticMeshPayloadHeader::CurrentVersion &&
 		 AssetHeader.PayloadVersion != FStaticMeshPayloadHeader::LegacyCentimeterVersion))
 	{
 		return nullptr;
 	}
 
+	FMemoryReader Reader(Payload);
 	FStaticMeshPayloadHeader Header = {};
 	Reader << Header;
 	if (Reader.HasError() || Header.VertexStride != sizeof(FStaticMeshVertex) || Header.LODCount == 0 ||

@@ -13,6 +13,7 @@
 
 #include <DirectXTex.h>
 #include <bcrypt.h>
+#include <zstd.h>
 #define CGLTF_IMPLEMENTATION
 #include <cgltf.h>
 
@@ -24,6 +25,7 @@
 #include <format>
 #include <fstream>
 #include <limits>
+#include <memory>
 #include <utility>
 
 // Scope를 벗어날 때 cgltf가 할당한 GLB 데이터를 해제한다.
@@ -101,18 +103,44 @@ bool FAssetImporter::SaveAsset(const FString& AssetPath, EAssetType Type, uint32
 	}
 	ExistingStream.close();
 
+	if (PayloadBytes.empty() || PayloadBytes.size() > FAssetFileHeader::MaxDecodedSize)
+	{
+		Error = std::format(".kasset Payload 크기 범위 초과. AssetPath={}, Size={}", AssetPath, PayloadBytes.size());
+		return false;
+	}
+
+	// 헤더는 Registry가 바로 읽을 수 있게 두고 본문만 원본 크기와 체크섬을 포함한 단일 프레임으로 저장한다.
+	static constexpr int CompressionLevel = 3;
+	std::unique_ptr<ZSTD_CCtx, decltype(&ZSTD_freeCCtx)> Context(ZSTD_createCCtx(), ZSTD_freeCCtx);
+	if (!Context || ZSTD_isError(ZSTD_CCtx_setParameter(Context.get(), ZSTD_c_compressionLevel, CompressionLevel)) ||
+		ZSTD_isError(ZSTD_CCtx_setParameter(Context.get(), ZSTD_c_checksumFlag, 1)))
+	{
+		Error = std::format("Zstd 압축 초기화 실패. AssetPath={}", AssetPath);
+		return false;
+	}
+
+	const SIZE_T Capacity = ZSTD_compressBound(PayloadBytes.size());
+	auto Compressed = std::make_unique_for_overwrite<uint8[]>(Capacity);
+	const SIZE_T CompressedSize = ZSTD_compress2(Context.get(), Compressed.get(), Capacity, PayloadBytes.data(), PayloadBytes.size());
+	if (ZSTD_isError(CompressedSize))
+	{
+		Error = std::format("Zstd 압축 실패. AssetPath={}, Error={}", AssetPath, ZSTD_getErrorName(CompressedSize));
+		return false;
+	}
+
 	FAssetFileHeader Header = {};
 	std::memcpy(Header.Magic, FAssetFileHeader::MagicValue, sizeof(Header.Magic));
 	Header.ContainerVersion = FAssetFileHeader::CurrentVersion;
 	Header.AssetType = Type;
 	Header.PayloadVersion = PayloadVersion;
-	Header.PayloadSize = PayloadBytes.size();
+	Header.PayloadSize = CompressedSize;
 	Header.AssetId = AssetId;
 
 	TArray<uint8> FileBytes;
+	FileBytes.reserve(sizeof(Header) + CompressedSize);
 	FMemoryWriter FileArchive(FileBytes);
 	FileArchive << Header;
-	FileArchive.Serialize(const_cast<uint8*>(PayloadBytes.data()), static_cast<int64>(PayloadBytes.size()));
+	FileArchive.Serialize(Compressed.get(), static_cast<int64>(CompressedSize));
 	if (FileArchive.HasError())
 	{
 		Error = std::format(".kasset 직렬화 실패. AssetPath={}", AssetPath);

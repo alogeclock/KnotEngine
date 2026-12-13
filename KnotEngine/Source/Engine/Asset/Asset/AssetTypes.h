@@ -19,7 +19,8 @@ enum class EAssetType : uint32
 struct ENGINE_API FAssetFileHeader
 {
 	inline static constexpr char MagicValue[4] = { 'K', 'A', 'S', 'T' };
-	inline static constexpr uint32 CurrentVersion = 2;
+	inline static constexpr uint32 CurrentVersion = 3;
+	inline static constexpr uint64 MaxDecodedSize = 1024ull * 1024 * 1024;
 
 	char Magic[4] = {};
 	uint32 ContainerVersion = 0;

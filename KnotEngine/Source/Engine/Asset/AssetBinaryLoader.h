@@ -12,7 +12,6 @@ class FAssetManager;
 struct FAssetData;
 struct FAssetFileHeader;
 struct FTexture;
-class FMemoryReader;
 enum class EAssetType : uint32;
 
 // .kasset의 형식 검증, Payload 역직렬화와 UObject Asset 생성을 담당한다.
@@ -25,11 +24,5 @@ public:
 	std::unique_ptr<const FTexture> LoadTextureData(const FAssetData& Asset) const;
 
 private:
-	static TArray<uint8> LoadAssetFile(const FAssetData& Asset);
-	static bool ReadAssetHeader(
-		FMemoryReader& Reader,
-		SIZE_T FileSize,
-		const FAssetData& Asset,
-		EAssetType ExpectedType,
-		FAssetFileHeader& OutHeader);
+	static TArray<uint8> LoadAssetPayload(const FAssetData& Asset, EAssetType ExpectedType, FAssetFileHeader& OutHeader);
 };
