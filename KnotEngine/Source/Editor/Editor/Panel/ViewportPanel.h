@@ -17,7 +17,7 @@ struct ImVec2;
 class FViewportPanel
 {
 public:
-	FViewportPanel(FRenderSystem& InRenderSystem, FInputRouter& InInputRouter, const FViewportStatState& InStatState);
+	explicit FViewportPanel(const FViewportStatState& InStatState);
 	~FViewportPanel();
 
 	void Draw(bool bVisible, float DeltaTime, FViewportToolbar& Toolbar);

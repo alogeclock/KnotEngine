@@ -1,12 +1,13 @@
 #include "Editor/Panel/ProfilePanel.h"
 
 #include "Render/RenderSystem.h"
+#include "Runtime/EditorEngine.h"
 
 #include <algorithm>
 #include <imgui.h>
 
-FProfilePanel::FProfilePanel(FRenderSystem& InRenderSystem)
-	: RenderSystem(InRenderSystem)
+FProfilePanel::FProfilePanel()
+	: RenderSystem(GetEditor().GetRenderSystem())
 {
 }
 

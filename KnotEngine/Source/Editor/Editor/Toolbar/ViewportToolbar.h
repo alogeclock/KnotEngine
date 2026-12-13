@@ -12,7 +12,7 @@ class FRenderSystem;
 class FViewportToolbar final
 {
 public:
-	explicit FViewportToolbar(FRenderSystem& InRenderSystem);
+	FViewportToolbar();
 
 	void Startup();
 	void Draw(FEditorViewportClient& ViewportClient, const std::function<void()>& DrawExtension = {});

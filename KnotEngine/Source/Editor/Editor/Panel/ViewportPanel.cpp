@@ -13,12 +13,15 @@
 #include <imgui.h>
 
 // 네 Viewport Slot을 고정 생성하고 각 Slot의 기본 Camera View를 설정한다.
-FViewportPanel::FViewportPanel(FRenderSystem& InRenderSystem, FInputRouter& InInputRouter, const FViewportStatState& InStatState)
-	: InputRouter(InInputRouter), ViewportOverlayWidget(InStatState), Selection(GetEditor().GetEditorSelection())
+FViewportPanel::FViewportPanel(const FViewportStatState& InStatState)
+	: InputRouter(GetEditor().GetInputRouter())
+	, ViewportOverlayWidget(InStatState)
+	, Selection(GetEditor().GetEditorSelection())
 {
+	FRenderSystem& RenderSystem = GetEditor().GetRenderSystem();
 	for (std::unique_ptr<FLevelViewportSlot>& Slot : ViewportSlots)
 	{
-		Slot = std::make_unique<FLevelViewportSlot>(InRenderSystem, InInputRouter);
+		Slot = std::make_unique<FLevelViewportSlot>(RenderSystem, InputRouter);
 	}
 
 	static constexpr EEditorViewportViewMode DefaultViewModes[] = {

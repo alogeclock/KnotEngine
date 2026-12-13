@@ -18,7 +18,6 @@
 #include <filesystem>
 #include <optional>
 
-class FRenderSystem;
 class FAssetEditor;
 struct ImFont;
 struct ImDrawData;

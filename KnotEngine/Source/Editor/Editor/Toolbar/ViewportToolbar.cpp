@@ -2,6 +2,7 @@
 
 #include "Core/IO/Paths.h"
 #include "Render/RenderSystem.h"
+#include "Runtime/EditorEngine.h"
 #include "Viewport/EditorViewportClient.h"
 
 #include <algorithm>
@@ -13,8 +14,8 @@
 #include <Windows.h>
 #include <wrl/client.h>
 
-FViewportToolbar::FViewportToolbar(FRenderSystem& InRenderSystem)
-    : RenderSystem(InRenderSystem)
+FViewportToolbar::FViewportToolbar()
+	: RenderSystem(GetEditor().GetRenderSystem())
 {
 }
 

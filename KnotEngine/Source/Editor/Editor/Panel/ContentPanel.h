@@ -16,7 +16,7 @@ struct ImVec2;
 class FContentPanel final
 {
 public:
-	explicit FContentPanel(FRenderSystem& InRenderSystem);
+	FContentPanel();
 
 	void Startup();
 	void Draw();

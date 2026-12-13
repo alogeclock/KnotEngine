@@ -10,7 +10,7 @@ class FRenderSystem;
 class FProfilePanel
 {
 public:
-	explicit FProfilePanel(FRenderSystem& InRenderSystem);
+	FProfilePanel();
 	void Draw(float DeltaTime);
 
 private:

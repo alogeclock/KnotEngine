@@ -35,13 +35,8 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND WindowHandle, 
 // Editor UI를 구성하고 네 Level Viewport Client를 Editor Engine에 등록한다.
 FImGuiSystem::FImGuiSystem(FWindowsApplication& InApplication)
 	: Application(InApplication)
-	, ViewportToolbar(GetEditor().GetRenderSystem())
-	, ViewportPanel(GetEditor().GetRenderSystem(), GetEditor().GetInputRouter(), ViewportStatState)
+	, ViewportPanel(ViewportStatState)
 	, ConsolePanel(ViewportStatState)
-	, ContentPanel(GetEditor().GetRenderSystem())
-#if KNOT_CPU_PROFILER_ENABLED
-	, ProfilePanel(GetEditor().GetRenderSystem())
-#endif
 {
 	for (FLevelEditorViewportClient* ViewportClient : ViewportPanel.GetViewportClients())
 	{
@@ -81,6 +76,7 @@ void FImGuiSystem::Startup()
 		panicf(Bytes && ResourceSize > 0, "내장 리소스 데이터가 비어 있습니다. ResourceId={}", ResourceId);
 		return std::span<const uint8>(Bytes, ResourceSize);
 	};
+
 	const std::span<const uint8> MediumFontBytes = LoadResourceBytes(IDR_PRETENDARD_MEDIUM);
 	const std::span<const uint8> SemiBoldFontBytes = LoadResourceBytes(IDR_PRETENDARD_SEMIBOLD);
 	panicf(MediumFontBytes.size() <= static_cast<size_t>((std::numeric_limits<int>::max)()) &&
@@ -108,9 +104,11 @@ void FImGuiSystem::Startup()
 	IO.Fonts->SetTexID(FontTextureId);
 	IO.BackendRendererName = "KnotEngine_D3D11";
 	IO.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
+
 	ConsolePanel.Startup();
 	ContentPanel.Startup();
 	ViewportToolbar.Startup();
+
 	bStarted = true;
 	Application.SetMessageHandler(ImGui_ImplWin32_WndProcHandler);
 }
@@ -137,10 +135,12 @@ void FImGuiSystem::Draw(float DeltaTime)
 	const ImGuiID DockspaceId = ImGui::GetID("KnotEditorDockspaceV2");
 	const bool bNeedsDefaultLayout = ImGui::DockBuilderGetNode(DockspaceId) == nullptr;
 	ImGui::DockSpaceOverViewport(DockspaceId, ImGui::GetMainViewport(), ImGuiDockNodeFlags_None);
+
 	if (bNeedsDefaultLayout)
 	{
 		BuildLayout(DockspaceId);
 	}
+
 	if (bShowHierarchy)
 	{
 		if (UWorld* World = GetEditor().GetWorld())
@@ -148,12 +148,15 @@ void FImGuiSystem::Draw(float DeltaTime)
 			HierarchyPanel.Draw(*World, Selection, Application.GetInputSnapshot());
 		}
 	}
+
 	if (bShowInspector)
 	{
 		InspectorPanel.Draw(Selection);
 	}
+
 	ViewportPanel.Draw(bShowViewport, DeltaTime, ViewportToolbar);
 	DrawBottomPanelDockspace();
+
 	if (bShowContent)
 	{
 		ContentPanel.Draw();
@@ -167,10 +170,12 @@ void FImGuiSystem::Draw(float DeltaTime)
 			bFocusContentRequested = false;
 		}
 	}
+
 	if (bShowConsole)
 	{
 		ConsolePanel.Draw();
 	}
+
 #if KNOT_CPU_PROFILER_ENABLED
 	if (bShowProfile)
 	{
@@ -182,6 +187,7 @@ void FImGuiSystem::Draw(float DeltaTime)
 		}
 	}
 #endif
+
 	DrawAssetEditors(DeltaTime);
 
 	const ImGuiIO& IO = ImGui::GetIO();
@@ -265,6 +271,7 @@ FInputReply FImGuiSystem::OnInputEvent(const FInputEvent& Event)
 		}
 		return FInputReply::Handled();
 	}
+
 	if (!GetEditor().GetInputRouter().IsImGuiCapturingKeyboard() && KeyEvent->Key == EKeyboardKey::D &&
 	    HasModifierKey(KeyEvent->Modifiers, EModifierKeyMask::Control) &&
 	    !HasModifierKey(KeyEvent->Modifiers, EModifierKeyMask::Shift))
@@ -272,12 +279,14 @@ FInputReply FImGuiSystem::OnInputEvent(const FInputEvent& Event)
 		DuplicateSelection();
 		return FInputReply::Handled();
 	}
+
 	if (!GetEditor().GetInputRouter().IsImGuiCapturingKeyboard() && KeyEvent->Key == EKeyboardKey::Delete &&
 	    KeyEvent->Modifiers == EModifierKeyMask::None && !Selection.GetSelectedNodes().empty())
 	{
 		HierarchyPanel.RemoveSelectedNodes(Selection);
 		return FInputReply::Handled();
 	}
+
 	if (!GetEditor().GetInputRouter().IsImGuiCapturingKeyboard() &&
 	    (KeyEvent->Key == EKeyboardKey::Z || KeyEvent->Key == EKeyboardKey::Y) &&
 	    HasModifierKey(KeyEvent->Modifiers, EModifierKeyMask::Control))
@@ -291,6 +300,7 @@ FInputReply FImGuiSystem::OnInputEvent(const FInputEvent& Event)
 		{
 			bApplied = GetEditor().GetEditorTransaction().Undo();
 		}
+
 		if (bApplied)
 		{
 			TArray<UNode*> AttachedSelection;
@@ -304,8 +314,10 @@ FInputReply FImGuiSystem::OnInputEvent(const FInputEvent& Event)
 			UNode* ActiveNode = Selection.SelectedNode && Selection.SelectedNode->IsInLevel() ? Selection.SelectedNode : nullptr;
 			Selection.Select(AttachedSelection, ActiveNode);
 		}
+
 		return FInputReply::Handled();
 	}
+
 	if (KeyEvent->Key != EKeyboardKey::Space)
 	{
 		return FInputReply::Unhandled();
@@ -319,6 +331,7 @@ FInputReply FImGuiSystem::OnInputEvent(const FInputEvent& Event)
 		bFocusContentRequested = bShowContent;
 		return FInputReply::Handled();
 	}
+
 #if KNOT_CPU_PROFILER_ENABLED
 	if (bShiftDown && !bControlDown)
 	{
@@ -327,6 +340,7 @@ FInputReply FImGuiSystem::OnInputEvent(const FInputEvent& Event)
 		return FInputReply::Handled();
 	}
 #endif
+
 	return FInputReply::Unhandled();
 }
 

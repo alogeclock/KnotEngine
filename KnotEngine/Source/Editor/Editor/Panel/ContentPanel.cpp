@@ -98,8 +98,9 @@ FString FContentPanel::MakeTileLabel(const FString& Label, float Width)
 	return Result + "...";
 }
 
-FContentPanel::FContentPanel(FRenderSystem& InRenderSystem)
-	: AssetRegistry(GetEditor().GetAssetManager().GetAssetRegistry()), RenderSystem(InRenderSystem)
+FContentPanel::FContentPanel()
+	: AssetRegistry(GetEditor().GetAssetManager().GetAssetRegistry())
+	, RenderSystem(GetEditor().GetRenderSystem())
 {
 }
 
