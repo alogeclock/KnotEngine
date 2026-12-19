@@ -15,9 +15,9 @@
 - Node는 정확히 하나의 TransformComponent를 가지며 나머지 기능은 Component 합성으로 구성한다.
 - 게임별 Actor 파생 계층을 만들지 않고 `UNode`를 Component 조합으로 확장한다.
 - 플레이 생명주기는 소유 계층을 따라 전달하고, Tick은 Level별 밀집 Component 배열을 순회한다.
-- Editor는 WorldContext ID로 렌더링할 World를 선택한다.
-- World.Tick 끝에서 Scene을 갱신하며 이 단계는 Stopped·Paused 상태에서도 실행한다.
-- Dirty 상태는 Proxy가 보관한다. World는 Dirty Component 목록을 관리하지 않는다.
+- Level Viewport는 Editor World를 공유하고 Asset Editor는 각자의 Preview World를 사용한다.
+- Game Thread는 Primitive가 변경될 때 `FScene`에 명령을 기록한다. 이 경로는 Stopped·Paused 상태에서도 동작한다.
+- Render Thread는 제출된 명령을 적용해 Scene의 Proxy와 공간 인덱스(BVH)를 갱신한다.
 - 플레이 상태 전환은 EditorEngine만 요청하며 World Tick 도중에는 전환하지 않는다.
 
 ## 전체 구조
@@ -70,7 +70,7 @@ KnotEngine/Source/Engine/
 |---|---|
 | `UEngine` | WorldContext 생성, 조회, 파괴와 World 참조 수집 |
 | `FWorldContext` | Context ID, World 종류와 World 참조 보관 |
-| `UWorld` | Level 수명, PersistentLevel·플레이 상태, Scene 소유와 갱신 시점 |
+| `UWorld` | Level 수명, PersistentLevel·플레이 상태, Scene 소유와 PrimitiveId별 Component 조회 |
 | `ULevel` | Node의 평탄한 소유, 생명주기 전달과 Tick Component 밀집 배열 실행 |
 | `UNode` | 필수 Transform과 나머지 Component 소유 |
 | `UComponent` | Owner를 통한 World 접근과 공통 플레이 상태 제공 |
@@ -78,7 +78,7 @@ KnotEngine/Source/Engine/
 
 ## FWorldContext
 
-`FWorldContext`는 Engine 내부에서 World 하나를 식별하는 값 타입이다. Editor, Game과 PIE처럼 서로 다른 용도의 World를 같은 Engine 안에서 구분한다.
+`FWorldContext`는 Engine 내부에서 World 하나를 식별하는 값 타입이다. Editor와 Asset 미리보기처럼 서로 다른 용도의 World를 같은 Engine 안에서 구분한다.
 
 ```cpp
 struct FWorldContext
@@ -97,11 +97,11 @@ struct FWorldContext
 
 ```text
 UEditorEngine
-├─ Editor ContextId → Editor World
-└─ PIE ContextId    → PIE World
+├─ EditorContextId → Editor World (Level Viewport 공유)
+└─ Asset Editor별 PreviewWorldContextId → Preview World
 ```
 
-현재 EditorEngine은 Editor Context ID를 보관하고 해당 ID로 World를 조회한다. 여러 Viewport가 같은 Context를 표시하더라도 World 시뮬레이션은 Context 단위로 수행한다.
+`UEditorEngine`은 `EditorContextId`를, 각 `FAssetEditor`는 `PreviewWorldContextId`를 보관한다. 여러 Viewport가 같은 Context를 표시해도 World Tick은 Context마다 한 번 수행한다.
 
 ## UWorld
 
@@ -319,7 +319,7 @@ Registered
 Owned
 ```
 
-현재 PrimitiveComponent의 Register 훅은 Proxy를 생성해 Scene에 소유권을 넘긴다. Tick Registry는 `UComponent`의 상태 전이와 연결되어 있고 Physics Registry는 아직 없다.
+`UPrimitiveComponent::OnRegister()`는 Proxy와 초기 렌더 데이터를 `FScene`의 Add 명령으로 넘기고, 반환된 `PrimitiveId`와 Component의 대응 관계를 World에 등록한다. Tick Registry는 `UComponent`의 상태 전이와 연결되어 있고 Physics Registry는 아직 없다.
 
 ## 현재 플레이 생명주기
 
@@ -369,20 +369,21 @@ Node 파괴
 
 ## 현재 프레임 실행 순서
 
-`FEngineLoop`는 입력 상태를 갱신한 뒤 Engine Tick을 한 번 호출한다. EditorEngine은 Context ID로 Editor World를 찾고 World Tick과 ViewFamily 구성을 수행하고 메인 스레드에서 동기 렌더링한다.
+`FEngineLoop::Run()`은 Game Thread(GT)에서 입력을 처리하고 `UEditorEngine::Tick()`을 호출한다. `UEditorEngine::Render()`는 모든 World의 Scene과 각 ViewportClient가 만든 유효한 ViewFamily를 수집한다. 한 Scene을 여러 ViewFamily가 공유하거나, 표시할 ViewFamily가 없는 Scene에 변경 명령만 제출할 수도 있다.
 
 ```text
-FEngineLoop::Run
-	↓
-UEditorEngine::ProcessInput
-	↓
-UEditorEngine::Tick
-	├─ ImGui Frame 구성과 입력 라우팅
-	├─ 각 WorldContext의 UWorld::Tick
-	│    └─ Level/Component 갱신 후 Scene 갱신
-	├─ ViewportClient 카메라 Tick
-	├─ Client의 ViewFamily 구성
-	└─ ViewFamily 렌더링, ImGui Draw 및 Present
+Game Thread
+├─ UEditorEngine::ProcessInput
+└─ UEditorEngine::Tick
+   ├─ Import 완료 처리, ImGui UI 구성과 입력 라우팅
+   ├─ WorldContext마다 UWorld::Tick
+   ├─ 등록된 ViewportClient Tick과 ImGui Draw Data 복사
+   └─ UEditorEngine::Render → FRenderSystem::Render
+                              ↓ RenderFrame 비동기 제출
+Render Thread
+├─ Asset 리소스 갱신
+├─ Scene마다 명령 적용 후 Ray Query 실행
+└─ 출력 Viewport가 유효하면 ViewFamily별 렌더링 → ImGui 합성 → Present
 ```
 
 현재 World Tick은 Level 소유 배열과 각 Level의 Tick Registry를 순회한다.
@@ -395,34 +396,33 @@ ULevel::Tick
 UComponent::TickComponent
 ```
 
-World가 `Playing`일 때만 Level 순회를 시작한다. Level 배열에는 capability, enable, Registered, BegunPlay와 Active 조건을 모두 만족한 Component만 들어 있으므로 Node와 비실행 Component를 매 프레임 검사하지 않는다.
+World가 `Playing`일 때만 Level 순회를 시작한다. 각 Level의 `TickComponents`에는 capability, enable, Registered, BegunPlay와 Active 조건을 모두 만족한 Component만 들어 있으므로 Node와 비실행 Component를 매 프레임 검사하지 않는다.
 
 Tick callback이 자신 또는 다른 Component를 비활성화해 swap-pop이 발생할 수 있으므로 Level은 현재 인덱스에 같은 Component가 남아 있을 때만 인덱스를 증가시킨다. 현재 구현에는 Pending Add/Remove 안전 지점이 없어서 Tick 중 새로 등록된 Component가 같은 프레임 배열 뒤쪽에서 실행될 수 있다. 이러한 동적 변경 규칙의 고정은 Roadmap의 World 실행기 책임이다.
-
-Scene 갱신은 World Tick 마지막 순회가 아니라 Component 변경 시점에 Render Command를 제출하는 방식으로 분리된다. 따라서 Stopped·Paused 상태에서도 Inspector 편집은 변경 명령을 생성해 다음 렌더 요청에 반영된다.
 
 현재 실행 순서는 Level 배열과 `TickComponents` 등록 순서의 결과다. swap-pop 해제로 순서가 바뀔 수 있으며 명시적인 dependency 계약이 아니다.
 
 ## 현재 렌더 전달
 
-World/Level/Node/Component의 직접 Render 순회와 전체 Snapshot은 사용하지 않는다. FScene은 PrimitiveId 명령 큐와 Render Thread Proxy를 관리한다.
+GT에서 Primitive의 등록·변경·해제 시점에 `FScene`의 대기 큐에 명령을 기록한다. `UWorld::Tick()`이 Level을 순회하지 않는 Stopped·Paused 상태에서도 Inspector에서 변경한 값은 다음 렌더 제출에 포함된다.
 
-```text
-PrimitiveComponent.OnRegister → PrimitiveId 할당 → Add + All Render Command
-Transform/Mesh/Material/Visibility 변경 → 부분 Render Command 제출·병합
-FRenderSystem.Render → Render Thread에서 Scene Command 적용
-PrimitiveComponent.OnUnregister → Remove Render Command → PrimitiveId 초기화
-```
+| GT에서 발생한 변경 | `FScene`이 제출 전까지 보관하는 명령 |
+|---|---|
+| 등록 | 새 `PrimitiveId`와 Proxy, 전체 렌더 데이터를 담은 Add |
+| Transform·Mesh·Material·Visibility 변경 | 같은 ID의 기존 Add 또는 Update에 변경 항목을 병합하거나 새 Update 생성 |
+| 등록 해제 | 아직 제출하지 않은 Add는 취소하고, 이미 제출한 Primitive에는 Remove 기록 |
 
-Game/Editor Thread에서 상태 변경 값을 명령으로 복사하고 Render Thread에서 Proxy에 적용한다. 부모 Transform 변경·연결·해제·파괴는 자식 Primitive에 Transform 명령을 전파한다.
+예를 들어 부모 Transform을 편집하면 `UTransformComponent::OnTransformChanged()`가 자식 Transform까지 변경을 전파한다. 각 Node의 등록된 Primitive는 Transform 명령을 기록한다.
 
-Proxy는 Component를 참조하지 않고 Render Command가 소유한 값만 읽는다. SceneRenderer는 Render Thread에서 GetProxies로 렌더 상태만 읽는다.
+`FRenderSystem::Render()`는 Scene별 대기 명령과 Ray Query를 꺼내 프레임에 담는다. Render Thread(RT)는 `FScene::ApplyRenderCommands()`로 Proxy와 BVH를 갱신한 뒤 Ray Query를 실행한다. `FSceneRenderer`는 View별로 `QueryFrustum()`을 호출해 렌더링할 Proxy 후보를 얻는다. RT는 원본 Component를 역참조하지 않는다.
 
-World는 Level과 Component를 먼저 파괴하여 Proxy 등록을 해제하고 마지막에 Scene을 소멸시킨다. 상세 수명 계약은 [Rendering-Architecture.md](Rendering-Architecture.md)를 따른다.
+프레임이 보관하는 `FScene*`의 수명은 World가 책임진다. Editor 종료나 Asset 미리보기 종료 시 World를 `Reset()`해 Component 등록을 해제하고, `FRenderSystem::Flush(Scene)`으로 이전 프레임과 남은 명령·Query의 처리를 기다린 뒤 WorldContext를 파괴한다.
 
 ## 현재 구현의 경계
 
-현재 World Tick과 Render Command 생성은 Game/Editor Thread에서 실행하고, Scene 갱신과 GPU 렌더링은 최대 2개 미완료 프레임으로 제한된 Render Thread에서 실행한다. 다음 기능은 아직 제공하지 않는다.
+GT는 RT가 완료하지 않은 프레임을 최대 2개까지 제출할 수 있다. 이 한도와 동기 대기 경로는 [모듈의 렌더링 실행 경계](Modules.md#렌더링-실행-경계)에서 설명한다.
+
+다음 기능은 아직 제공하지 않는다.
 
 - Register 훅과 Physics Registry의 실제 연결
 - Level visibility와 load 상태에 따른 Component 일괄 재등록
@@ -430,10 +430,10 @@ World는 Level과 Component를 먼저 파괴하여 Proxy 등록을 해제하고 
 - 실행 중 등록 및 해제의 안전 지점
 - Level, Node와 Component 지연 파괴
 - Tick interval과 Paused Tick
-- Task Graph와 worker thread 실행
+- Task Graph 기반의 World Tick과 worker thread에서의 Component Tick 실행
 - GPU Fence 기반 자원 지연 해제
 
-World 실행 목표는 [World-Architecture-Roadmap.md](World-Architecture-Roadmap.md)에, Render Thread와 Render Pass 목표는 [Rendering-Architecture.md](Rendering-Architecture.md)에 정의한다.
+World 실행 목표는 [World-Architecture-Roadmap.md](World-Architecture-Roadmap.md)에, 현재 Render Thread와 Render Pass의 실행 경계는 [Rendering-Architecture.md](Rendering-Architecture.md)에 정의한다.
 
 ## 관련 파일
 
@@ -454,6 +454,9 @@ World 실행 목표는 [World-Architecture-Roadmap.md](World-Architecture-Roadma
 - [TransformComponent.cpp](../KnotEngine/Source/Engine/Component/TransformComponent.cpp)
 - [EditorEngine.h](../KnotEngine/Source/Editor/Runtime/EditorEngine.h)
 - [EditorEngine.cpp](../KnotEngine/Source/Editor/Runtime/EditorEngine.cpp)
+- [PrimitiveComponent.cpp](../KnotEngine/Source/Engine/Component/PrimitiveComponent.cpp)
+- [Scene.cpp](../KnotEngine/Source/Engine/Render/Scene/Scene.cpp)
+- [RenderSystem.cpp](../KnotEngine/Source/Renderer/Render/RenderSystem.cpp)
 - [Rendering-Architecture.md](Rendering-Architecture.md)
 - [Input-Architecture.md](Input-Architecture.md)
 - [Conventions.md](Conventions.md)

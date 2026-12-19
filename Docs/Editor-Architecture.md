@@ -22,37 +22,19 @@
 ## 전체 구조
 
 ```text
-FWindowsApplication
-        ↓
-UEditorEngine
-├─ Editor WorldContext
-├─ FRenderer
-├─ FAssetRegistry
-├─ FInputRouter
-├─ FEditorSelection
-├─ FEditorTransaction
-├─ FEditorViewportClient 목록
-└─ FImGuiSystem
-   ├─ Hierarchy / Inspector
-   ├─ Viewport
-   ├─ Console / Profile / Content
-   └─ Viewport Overlay
-```
-
-Editor의 한 프레임은 UI 구성, 입력 라우팅, World 갱신, Viewport 렌더링과 ImGui 합성으로 나뉜다.
-
-```text
-Input Snapshot
-        ↓
-ImGui UI 구성 및 Viewport 입력 대상 등록
-        ↓
-Editor 입력 라우팅
-        ↓
-World와 ViewportClient Tick
-        ↓
-ViewFamily별 Scene 렌더링
-        ↓
-ImGui 합성 및 Present
+Launch()
+├─ FEngineLoop → FWindowsApplication
+├─ FRenderSystem → FRenderThread, FRenderer, 렌더 백엔드
+└─ UEditorEngine (Application과 RenderSystem을 비소유 참조)
+   ├─ UEngine의 WorldContexts → Editor World와 Asset 미리보기 World
+   ├─ UEngine의 FAssetManager → FAssetRegistry
+   ├─ FAssetImportManager → Import Worker
+   ├─ FInputRouter, FEditorSelection, FEditorTransaction
+   ├─ 등록된 FEditorViewportClient 목록 (비소유)
+   └─ FImGuiSystem
+      ├─ Hierarchy / Inspector / Viewport
+      ├─ Console / Profile / Content
+      └─ Static Mesh / Material Editor
 ```
 
 ## 디렉터리와 책임
@@ -60,9 +42,10 @@ ImGui 합성 및 Present
 ```text
 KnotEngine/Source/Editor/
 ├─ Runtime/       Editor 시작, 종료와 프레임 조율
-├─ Asset/         Content 스캔과 Editor Asset 메타데이터
+├─ Asset/         GLB Import 요청 처리와 Mesh 최적화·LOD 생성
 ├─ Input/         Editor 입력 대상과 소유권 라우팅
 ├─ Editor/        DockSpace, Asset Editor와 UI 구성
+│  ├─ AssetEditor/ Static Mesh와 Material 미리보기
 │  ├─ Panel/      독립 Editor 창
 │  ├─ Widget/     Viewport와 Overlay 등 재사용하는 UI 조각
 │  ├─ Toolbar/    공유 Toolbar
@@ -73,7 +56,7 @@ KnotEngine/Source/Editor/
 
 | 계층 | 책임 | 포함하지 않는 것 |
 |---|---|---|
-| `UEditorEngine` | Editor World, Renderer, UI와 ViewportClient 실행 조율 | Panel별 위젯 구현 |
+| `UEditorEngine` | World, UI와 ViewportClient 실행 조율 및 렌더 프레임 제출 | Panel별 위젯 구현 |
 | `FImGuiSystem` | ImGui 수명, DockSpace, Panel 소유와 UI 프레임 구성 | World 렌더 패스 구현 |
 | Panel | 한 Editor 창의 상태와 표시 | 다른 Panel의 수명 관리 |
 | `FEditorSelection` | Panel이 공유하는 현재 선택 | 선택 객체의 소유권 |
@@ -87,13 +70,15 @@ Level Editor의 1~4분할은 `FViewportWidget` 하나가 여러 화면을 소유
 
 ## 소유권과 수명
 
-`UEditorEngine`은 Renderer를 참조하고 Input Router, Editor Selection, Transaction Manager와 ImGui System을 소유한다. Editor World는 `UEngine`의 WorldContext를 통해 관리한다.
+`Launch()`가 소유한 `FRenderSystem`은 `UEditorEngine`보다 먼저 시작하고 Editor 객체가 파괴된 뒤 종료한다. `UEditorEngine`은 `FRenderSystem`을 참조하고 입력 라우터, 선택 상태, 편집 기록, Import Manager와 ImGui System을 소유한다.
 
 `FImGuiSystem`은 공유 Viewport Toolbar와 concrete Panel을 소유한다. Level Viewport Panel과 Asset Editor는 각각 `FViewportWidget`과 concrete ViewportClient를 소유하며, `UEditorEngine`은 등록된 ViewportClient를 non-owning 목록으로 순회한다. Selection은 `UEditorEngine`이 소유하고 Panel과 Level ViewportClient가 공유한다.
 
 Level Viewport Panel은 네 Client를 한 번 등록하고 보이는 Slot만 Render Target과 입력 target을 유지한다. 숨은 Slot도 Client와 Camera 상태는 Panel 수명 동안 유지하므로 다시 표시할 때 이전 편집 상태를 이어간다. 각 Pane은 공유 Toolbar 자원을 자기 Client 상태와 연결해 사용하며 Active Pane 하나만 논리적 Focus와 Viewport Overlay를 가진다.
 
-`Launch()`가 Editor Engine을 `GEngine`에 등록한 뒤 `UEditorEngine::Startup()`을 호출한다. Startup은 Renderer를 연결하고 설정을 로드하며 Asset Import Manager를 시작한 다음 `FImGuiSystem`을 생성·시작한다. Editor 전용 UI는 `GetEditor()`로 필요한 서비스를 조회하거나 생성 시 한 번 참조를 확보한다. Asset Import Manager는 UI가 소유하거나 시작하지 않는다. 종료할 때는 UI의 입력 대상 등록과 렌더 자원을 먼저 해제한 후 Import Manager와 Input Router를 종료한다. Game Thread와 생성·종료 시점의 접근 제한은 [Conventions.md](Conventions.md#editor-전역-접근)를 따른다.
+`Launch()`가 Editor Engine을 `GEngine`에 등록한 뒤 `UEditorEngine::Startup()`을 호출한다. Startup은 `UEngine`의 Asset Manager를 초기화하고 Render System 참조를 보관한다. 설정을 읽고 Import Manager와 ImGui System을 차례로 시작한 뒤 Editor WorldContext를 생성한다. Editor 전용 UI는 `GetEditor()`로 필요한 서비스를 조회한다. 접근 시점과 스레드 제한은 [Conventions.md](Conventions.md#editor-access)를 따른다.
+
+종료 시 UI에서 ViewportClient 등록을 해제하고 Asset 미리보기 World를 정리한다. 이어서 Import Worker를 종료하고 Input Router를 초기화한다. Editor World를 비운 뒤 `Flush(Scene)`으로 Render Thread 작업 완료를 기다리고 WorldContext와 Asset 리소스를 정리한다.
 
 ```text
 FImGuiSystem
@@ -112,18 +97,19 @@ Application은 EditorEngine과 ImGui System보다 오래 살아야 한다. 종�
 
 ## 프레임 실행 순서
 
-`UEditorEngine`은 메인 스레드에서 다음 순서를 유지한다.
+**Game Thread(GT)**
 
-1. 완성된 `FInputSnapshot`을 `FInputRouter`에 전달한다.
-2. ImGui frame을 시작하고 DockSpace와 Panel을 구성한다.
-3. Viewport Panel이 실제 이미지 영역을 입력 대상으로 등록한다.
-4. `FInputRouter`가 현재 프레임 입력을 대상별로 전달한다.
-5. WorldContext마다 World를 한 번 Tick한다.
-6. 등록된 ViewportClient를 Tick하고 ViewFamily를 구성한다.
-7. ImGui draw data를 `FImGuiDrawDataCopy`로 복사하고 ViewFamily와 함께 Render Thread에 제출한다.
-8. Render Thread가 Scene을 offscreen target에 렌더링하고 복사된 ImGui draw data를 Back Buffer에 합성한다.
+1. `ProcessInput()`이 `FInputSnapshot`을 `FInputRouter`에 전달한다.
+2. `Tick()`이 `ProcessAssetImports()`로 완료된 Import 결과를 반영한다.
+3. ImGui 프레임을 시작하고 DockSpace와 Panel을 구성한다. Viewport는 현재 이미지 영역을 입력 대상으로 등록한다.
+4. `FInputRouter::RouteInput()`이 현재 프레임의 입력을 전달한다.
+5. WorldContext마다 World를 한 번 Tick한 뒤 등록된 ViewportClient를 Tick한다.
+6. `FImGuiSystem::EndFrame()`이 ImGui Draw Data의 복사본(`FImGuiDrawDataCopy`)을 만든다.
+7. `UEditorEngine::Render()`가 Scene 목록, 유효한 ViewFamily와 Draw Data 복사본을 `FRenderSystem::Render()`에 넘겨 비동기로 제출한다.
 
-UI 구성을 먼저 수행해야 현재 Viewport의 크기와 hover 상태를 알 수 있다. World 렌더링은 Viewport texture를 완성한 뒤 ImGui 합성보다 먼저 수행한다.
+**Render Thread(RT)**
+
+RT는 Asset 리소스와 Scene 명령을 적용하고 Ray Query를 처리한다. 출력 Viewport가 유효하면 ViewFamily마다 offscreen Render Target에 렌더링한다. 표시할 ImGui Draw Data가 있으면 복사본을 Back Buffer에 합성하고, 마지막에 Present한다. GT와 RT 사이의 대기 조건은 [모듈의 렌더링 실행 경계](Modules.md#렌더링-실행-경계)를 따른다.
 
 ## DockSpace와 Panel
 
@@ -137,14 +123,22 @@ UI 구성을 먼저 수행해야 현재 Viewport의 크기와 hover 상태를 �
 | Inspector | 선택 객체와 Component의 Reflection 프로퍼티 표시 및 편집 |
 | Viewport | Scene 출력 표시, Camera 제어와 Engine 입력 대상 등록 |
 | Console | Engine 로그 표시와 Console 명령 입력 |
-| Profile | 완료된 CPU Profile 결과 표시 |
-| Content | Content 폴더와 Asset 메타데이터 탐색 |
+| Profile | 스레드별 CPU Profile, GPU 통계와 Scene Query 통계 표시 |
+| Content | 폴더와 Asset 탐색, GLB Import 요청과 Asset Editor 열기 |
 
 기본 Dock layout에서 오른쪽 영역은 Inspector가 사용하고, 아래쪽 영역은 Content, Console과 Profile이 같은 Dock node를 공유한다. Content를 첫 탭이자 기본 활성 탭으로 사용한다.
 
 Panel visibility와 Dock layout은 UI 상태다. World와 객체 데이터의 저장 형식과 섞지 않는다.
 
 `FAssetRegistry`는 Content 파일의 경로와 종류를 인덱싱하며 UObject나 GPU 리소스를 생성하지 않는다. `FAssetManager`는 요청된 Asset의 로드와 UObject 수명을 담당하고, Content Panel은 Registry의 스냅샷을 표시한다.
+
+### GLB Import와 다시 가져오기
+
+1. Content Panel에서 원본 `.glb`의 `Import`를 선택한다. 메시 병합, 균일 스케일과 LOD별 삼각형 비율을 설정하면 `FAssetImportManager::EnqueueGLB()`가 요청을 큐에 넣는다.
+2. Import Worker가 `FAssetImporter::ImportGLB()`를 실행해 Static Mesh, Material과 Texture를 `.kasset` 파일로 저장한다. Material의 텍스처 연결은 Base Color를 지원한다.
+3. GT의 `UEditorEngine::ProcessAssetImports()`가 완료 결과를 수집하고 Asset Registry를 다시 스캔한다. 성공한 결과 중 이미 로드한 Static Mesh는 `ReloadStaticMesh()`로 갱신하고, 이를 사용하는 등록된 Component에 Mesh·Material 변경 명령을 기록한다.
+
+같은 원본에 `Import`를 다시 실행할 수 있다. 출력 경로에 현재 버전의 유효한 `.kasset` 헤더가 있으면 기존 Asset ID를 재사용한다. 이때 메모리에서 자동으로 다시 로드하는 대상은 Static Mesh다. 이미 로드한 Material과 Texture는 이 경로에서 자동으로 다시 로드하지 않는다. 별도의 `Reimport` 명령은 없다.
 
 ## Selection과 Inspector
 
@@ -220,11 +214,13 @@ FViewportPanel
                          │
                          ▼ 표시 중인 Client만 ViewFamily 생성
 UEditorEngine
+├─ 모든 World의 FScene 참조
 ├─ FSceneViewFamily 배열
 └─ FImGuiDrawDataCopy
                          │
-                         ▼ FRenderSystem::Render
+                         ▼ FRenderSystem::Render (비동기 제출)
 Render Thread
+├─ Asset·Scene 갱신과 Ray Query 처리
 ├─ ViewFamily별 FSceneRenderer 실행
 │    └─ 각 Slot의 Render Target 갱신
 └─ ImGui Draw Data 합성
@@ -235,7 +231,7 @@ Render Thread
 
 `UEditorEngine`은 등록된 ViewportClient 중 유효한 Render Target을 가진 Client의 ViewFamily만 수집한다. Render Thread는 ViewFamily마다 `FSceneRenderer`를 실행한 뒤 모든 Viewport texture를 참조하는 ImGui Draw Data를 Back Buffer에 합성한다. `FSceneRenderer`는 Panel이나 ViewportClient를 순회하지 않고 완성된 ViewFamily와 Scene data만 사용한다. Render Pass와 GPU 자원의 세부 계약은 [Rendering-Architecture.md](Rendering-Architecture.md)를 따른다.
 
-Viewport 입력은 실제 Scene 이미지 영역만 대상으로 한다. Camera, 기즈모와 PIE 입력의 소유권 및 ImGui capture와의 관계는 [Input-Architecture.md](Input-Architecture.md)를 따른다.
+Viewport 입력은 실제 Scene 이미지 영역만 대상으로 한다. Camera와 기즈모 입력의 소유권 및 ImGui capture와의 관계는 [Input-Architecture.md](Input-Architecture.md)를 따른다.
 
 ### 비동기 단일 선택과 GT 박스 선택
 
@@ -261,7 +257,7 @@ Viewport Overlay는 Viewport에 종속된 간단한 정보를 표시한다. Cons
 
 Editor는 플랫폼 메시지를 직접 처리하지 않는다. `FWindowsApplication`과 `FWindowsInput`이 만든 `FInputSnapshot`을 `FInputRouter`가 Editor 대상에 전달한다.
 
-일반 ImGui Panel은 `IInputTarget`을 구현하지 않는다. Viewport, 기즈모와 PIE Game Viewport처럼 ImGui 바깥의 Engine 동작이 필요한 객체만 입력 대상으로 등록한다.
+일반 ImGui Panel은 `IInputTarget`을 구현하지 않는다. ViewportClient가 입력 대상으로 등록되고 Level ViewportClient가 기즈모와 카메라 입력을 처리한다.
 
 입력 데이터, capture, focus와 Down/Up 소유권의 구체 계약은 [Input-Architecture.md](Input-Architecture.md)를 따른다.
 
@@ -289,27 +285,22 @@ Editor 기능을 Engine에 추가하지 않는다. 여러 실행 환경에서 �
 
 ### 구현됨
 
-- Editor WorldContext와 기본 World 실행
-- ImGui context, DockSpace, Main MenuBar와 Panel 수명 관리
-- Hierarchy 선택과 Reflection 기반 Inspector 편집
-- Hierarchy와 Inspector의 Reflection 기반 Node·Component 생성 메뉴
-- Node·Component 생성·삭제, 계층, Transform과 Inspector 프로퍼티의 Undo/Redo
-- Viewport offscreen rendering과 Editor Camera
-- Viewport 입력 라우팅
-- 12가지 Level Editor 1~4분할 Viewport Layout과 드래그 가능한 Splitter
-- Pane별 Toolbar와 Active Viewport 기반 Overlay, Context Menu 및 Box Selection
-- Console log sink와 명령 입력
-- CPU Profile 표시와 Viewport 통계 Overlay
-- Content 스캔과 Asset Registry 기반 Content Panel
-- 최대 2개 프레임의 비동기 Render Thread 제출
-- ImGui draw data 깊은 복사와 Context를 읽지 않는 RT 합성
-- Thread별 CPU Profile과 RT 발행 GPU 통계 표시
+| 영역 | 지원 범위 |
+|---|---|
+| Level | Editor WorldContext, 새 Level 생성과 `.kmap` 열기·저장·다른 이름으로 저장 |
+| UI | ImGui DockSpace, Main MenuBar, Panel과 레이아웃 관리 |
+| 선택·편집 | Hierarchy 선택, Viewport 비동기 클릭 선택과 GT 박스 선택, 선택한 Node의 이동·회전·크기 기즈모 |
+| Inspector·편집 기록 | Reflection 기반 Node·Component 생성과 프로퍼티 편집, 생성·삭제·계층·Transform·프로퍼티 변경의 Undo/Redo |
+| Viewport | 카메라와 입력 라우팅, 1~4분할 레이아웃 12종, Splitter, Pane별 Toolbar와 활성 Viewport의 Overlay·Context Menu |
+| Content | Asset Registry 탐색, [비동기 GLB Import와 기존 Static Mesh 갱신](#glb-import와-다시-가져오기) |
+| Asset Editor | 별도 Preview World에서 Static Mesh와 Material 미리보기 및 상세 정보 조회 |
+| 렌더링 | 비동기 RT 제출, Viewport별 offscreen 렌더링과 ImGui Draw Data 복사본 합성 |
+| 진단 | Console 로그·명령 입력, GT·RT별 CPU Profile, GPU 및 Scene Query 통계 |
 
 ### 미구현
 
-- Source Asset Import와 Reimport
-- Component 단위 선택과 기즈모
-- 범용 Editor command
+- 독립적인 Component 선택과 Component 단위 기즈모
+- 범용 Editor 명령 시스템
 - PIE Game Viewport
 
 ## 관련 문서
@@ -322,6 +313,12 @@ Editor 기능을 Engine에 추가하지 않는다. 여러 실행 환경에서 �
 
 ## 관련 파일
 
+- [EditorEngine.cpp](../KnotEngine/Source/Editor/Runtime/EditorEngine.cpp)
+- [ContentPanel.cpp](../KnotEngine/Source/Editor/Editor/Panel/ContentPanel.cpp)
+- [AssetImportManager.cpp](../KnotEngine/Source/Editor/Asset/AssetImportManager.cpp)
+- [AssetImporter.cpp](../KnotEngine/Source/Editor/Asset/AssetImporter.cpp)
+- [AssetEditor.cpp](../KnotEngine/Source/Editor/Editor/AssetEditor/AssetEditor.cpp)
+- [TransformGizmo.cpp](../KnotEngine/Source/Editor/Viewport/Level/TransformGizmo.cpp)
 - [EditorEngine.h](../KnotEngine/Source/Editor/Runtime/EditorEngine.h)
 - [ImGuiSystem.h](../KnotEngine/Source/Editor/Editor/ImGuiSystem.h)
 - [EditorSelection.h](../KnotEngine/Source/Editor/Editor/Context/EditorSelection.h)

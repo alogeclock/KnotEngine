@@ -5,7 +5,7 @@
 | 타깃 | 산출물 | 책임 |
 |---|---|---|
 | Engine | Engine.dll | World·Component·Scene·Proxy·SceneRenderer, RHI 계약, 객체와 리플렉션 |
-| Renderer | Renderer.dll | D3D11 구현과 ImGui D3D11 백엔드 |
+| Renderer | Renderer.dll | FRenderSystem과 Render Thread 관리, D3D11 구현과 ImGui D3D11 백엔드 |
 | Editor | Editor.exe | 창과 편집 UI를 연결하고 `UEditorEngine`을 실행 |
 
 Renderer는 Engine에 정의된 RHI 계약을 구현한다. Editor는 Engine과 Renderer를 링크한다. Engine은 Renderer나 ImGui를 링크하지 않는다.
@@ -18,22 +18,24 @@ DLL은 Windows 로더가 로드하며 `DllMain`에서는 엔진을 초기화하�
 
 1. 로그와 FEngineLoop를 초기화하고 Application의 창과 입력 수집기를 준비한다.
 2. EngineLoop가 Engine 타입을, Launch가 Editor 타입을 같은 Reflection Registry에 등록한다.
-3. Launch가 Application 참조를 전달해 UEditorEngine을 생성하고 Startup을 호출한다.
-4. EditorEngine이 Renderer와 직접 소유한 FImGuiSystem을 초기화하고 Editor WorldContext를 생성한다.
+3. Launch가 FRenderSystem을 시작하고 UEditorEngine을 생성한다.
+4. EditorEngine은 Startup에서 Application과 RenderSystem을 전달받아 FImGuiSystem을 초기화하고 Editor WorldContext를 생성한다.
 5. EngineLoop가 메시지 수집 → ProcessInput → Tick을 반복한다.
-6. EditorEngine이 World·Proxy를 제거하고 UI와 Renderer를 종료한다. Editor 객체 파괴 뒤 Application과 EngineLoop를 종료한다.
+6. EditorEngine이 UI를 종료하고 World를 정리한다. Launch는 Editor 객체를 파괴한 뒤 RenderSystem과 EngineLoop를 차례로 종료한다.
 
 FImGuiSystem은 생성자에서 `FWindowsApplication&`를 비소유 참조로 받는다. Startup에서 일반 메시지 콜백을 ImGui Win32 handler에 연결하고 Shutdown에서 해제한다. Launch와 EditorEngine에는 ImGui 메시지를 중계하는 함수가 없다. Application은 Editor 객체보다 오래 살아야 한다.
 
 ## 렌더링 실행 경계
 
-Scene·SceneView·SceneRenderer는 `Engine/Render/Scene/`, PrimitiveSceneProxy는 `Engine/Render/Proxy/`에 위치한다. 현재 World.Tick 끝에서 Scene을 갱신하고 EditorEngine이 Family마다 SceneRenderer를 생성하여 `Render(Renderer)`를 호출한다. URenderer는 SceneRenderer를 생성하지 않는다.
+Scene·SceneView·SceneRenderer는 `Engine/Render/Scene/`, PrimitiveSceneProxy는 `Engine/Render/Proxy/`에 위치한다.
 
-모든 CPU 렌더 처리는 현재 메인 스레드에서 수행한다. 목표 스레드 소유권과 GPU 자원 수명은 [Rendering-Architecture.md](Rendering-Architecture.md)를 따른다.
+EditorEngine은 Game Thread에서 Scene과 ViewFamily를 수집하고 `FRenderSystem::Render()`를 통해 Render Thread에 프레임을 비동기로 제출한다.
+
+창 크기 변경과 World 파괴 전 `Flush(Scene)`도 Render Thread의 작업 완료를 기다린다. 스레드별 책임과 GPU 자원 수명은 [Rendering-Architecture.md](Rendering-Architecture.md)를 따른다.
 
 ## 데이터와 PCH
 
-브랜딩 이미지, 폰트, 라이선스와 Shader는 Windows `RCDATA`로 Editor.exe에 포함한다. 실행 중 생성되는 로그와 ImGui 설정은 실행 파일 옆의 `Saved`에 저장한다.
+브랜딩 이미지, 폰트와 라이선스는 Windows `RCDATA`로 Editor.exe에 포함한다. Shader는 `Content/Engine/Shader/`에서 읽고 로그와 ImGui 설정은 `FPaths::RootDir()` 기준 `Saved/`에 저장한다.
 
 EnginePCH.h, RendererPCH.h, EditorPCH.h는 각 타깃의 PRIVATE PCH다. PCH 산출물은 타깃 사이에서 공유하지 않는다. DLL 경계를 통과하는 Engine과 Renderer 선언에 각각 `ENGINE_API`, `RENDERER_API`를 붙인다.
 

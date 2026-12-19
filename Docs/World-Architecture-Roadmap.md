@@ -21,15 +21,15 @@ Knot Engine은 기존 Unreal Tick Scheduler와 호환할 필요가 없다. 전�
 
 ## 현재 구현과 목표의 경계
 
-현재는 World가 Level을 순회하고, 각 Level이 실행 가능한 Component만 담은 `TickComponents` 비소유 밀집 배열을 직접 실행한다. 기본 Tick Registry는 구현되어 있지만 여섯 Phase, World 단위 Registry와 dependency graph는 아직 없다. `UWorld::Tick()` 마지막에 `Scene.Update()`를 호출하며, Stopped·Paused에서도 이 단계는 실행한다.
+현재는 World가 Level을 순회하고, 각 Level이 실행 가능한 Component만 담은 `TickComponents` 비소유 밀집 배열을 직접 실행한다. 기본 Tick Registry는 구현되어 있지만 여섯 Phase, World 단위 Registry와 dependency graph는 아직 없다. `UWorld::Tick()`은 Playing 상태에서만 Level을 순회한다.
 
 현재 Tick Component는 `bCanEverTick`, `bTickEnable`, Registered, BegunPlay와 Active 조건을 모두 만족할 때 Level 배열에 즉시 등록된다. 해제는 Component가 가진 인덱스를 이용한 swap-pop이며 callback 도중 배열 변경도 현재 순회가 직접 처리한다. Pending Add/Remove가 없으므로 Tick 중 추가된 Component의 첫 실행 시점을 다음 프레임으로 고정하지는 않는다.
 
 플레이 상태 전환 함수는 `UWorld`의 private API이며 friend인 `UEditorEngine`이 World Tick 바깥에서 즉시 호출한다. 현재 요구에는 Component 발신 전환이 없으므로 Requested/Apply queue를 두지 않는다. 향후 실행기도 한 프레임 실행 중 PlayState가 안정적이라는 이 계약을 유지한다.
 
-Scene은 Proxy 배열만 소유하고 Proxy가 자신의 Dirty 플래그와 원본 Component 참조로 상태를 갱신한다. Component의 가상 Update나 World의 Dirty Component 대기 목록은 사용하지 않는다. 이 문서의 실행기 PendingAdds/PendingRemoves는 미래 Tick 등록 변경용이며 현재 Proxy 갱신 구조를 대체한 구현이 아니다.
+현재 Game Thread는 Component 등록·변경·해제 시 `FScene`에 Primitive 명령을 기록한다. `FRenderSystem::Render()`가 명령을 제출하면 전용 Render Thread가 Proxy와 BVH를 갱신한다. 이 문서의 PendingAdds/PendingRemoves는 향후 Tick 등록 변경을 위한 대기 목록이다.
 
-목표 EndFrame Phase는 현재 World.Tick 끝의 렌더 상태 확정 책임을 이어받는다. Render Thread가 도입되면 Game Thread에서 Dirty 데이터를 복사·제출하는 경계가 되며 Render Thread가 Component를 직접 읽지 않는다. Render Graph와 스레드 수명은 [Rendering-Architecture.md](Rendering-Architecture.md)의 목표를 따른다.
+목표 EndFrame Phase에서는 프레임에 제출할 World 상태를 확정한다. Proxy 갱신은 계속 Render Thread가 맡는다. 현재 경로는 [World의 렌더 전달](World-Architecture.md#현재-렌더-전달)과 [렌더링 구조](Rendering-Architecture.md)를 따른다.
 
 ## 목표 설계 원칙
 
@@ -169,7 +169,7 @@ enum class EWorldExecutionPhase : uint8
 | `DuringPhysics` | Physics와 독립적으로 실행 가능한 작업 | Physics 결과를 읽지 않는 계산 |
 | `EndPhysics` | Physics 완료를 기다리고 결과를 확정 | simulation wait와 body state 확정 |
 | `PostPhysics` | 확정된 Physics 결과를 소비 | 후처리 이동, camera와 gameplay 반응 |
-| `EndFrame` | 렌더링이 읽을 최종 World 상태를 확정 | transform flush와 render proxy 갱신 |
+| `EndFrame` | 렌더링이 읽을 최종 World 상태를 확정 | Transform 변경 확정과 렌더 명령 준비 |
 
 한 Phase의 모든 작업과 child task가 완료되어야 다음 Phase로 이동한다. Physics가 아직 없어도 여섯 Phase API는 유지하고 비어 있는 Phase는 즉시 종료한다.
 
@@ -402,7 +402,7 @@ Transform 변경 ⇢ Render proxy 갱신 필요
 
 ordering edge는 연결된 node를 같은 실행 graph에 배치한다. signal edge는 graph를 합치지 않고 dirty 상태만 전달해야 한다.
 
-첫 구현에는 signal graph를 넣지 않는다. subsystem별 Dirty 상태와 Phase 경계의 batch flush로 시작한다. 현재 렌더 경로는 Proxy 자체의 Dirty 플래그를 순회하며 별도 queue는 없다. 아래 DirtyTransforms queue는 향후 Transform 계산을 일괄화할 때의 목표 예시다.
+첫 구현에는 signal graph를 넣지 않는다. subsystem별 Dirty 상태와 Phase 경계의 batch flush로 시작한다. 현재 `FScene`은 제출 전까지 같은 `PrimitiveId`의 변경 명령을 병합한다. 아래 DirtyTransforms queue는 향후 Transform 계산을 일괄화할 때의 목표 예시다.
 
 ```text
 Transform 변경
@@ -478,9 +478,9 @@ Worker는 immutable snapshot을 읽거나 자신에게 할당된 데이터만 �
 
 ## Render Thread와 World 실행기의 구분
 
-World worker 실행과 Render Thread 분리는 서로 다른 목표다. World 실행기는 gameplay와 Physics 순서를 관리하고, Render Thread는 제출된 렌더 데이터를 소비한다. Render Thread를 먼저 분리하더라도 World Tick을 worker에서 실행할 필요는 없다. 다중 렌더 worker는 현재 목표 범위에 포함하지 않는다.
+현재 World Tick은 Game Thread에서 실행하며, 전용 Render Thread가 제출된 렌더 데이터를 소비한다. 향후 World 실행기가 gameplay와 Physics 작업을 worker에 분배해도 이 경계는 유지한다. 다중 렌더 worker는 현재 목표 범위에 포함하지 않는다.
 
-Stopped·Paused에서도 에디터 변경을 렌더링에 반영할 수 있도록 EndFrame의 상태 확정 또는 이에 해당하는 편집 갱신 경로를 유지한다. Component 직접 참조를 가진 현재 Proxy를 Render Thread에서 그대로 갱신하지 않는다.
+Stopped·Paused에서도 에디터 변경을 제출할 수 있도록 EndFrame 또는 이에 해당하는 편집 갱신 경로를 유지한다. Render Thread는 명령이 소유한 데이터로 Proxy를 갱신하며 Component를 직접 읽지 않는다.
 
 ## 완료 조건
 
