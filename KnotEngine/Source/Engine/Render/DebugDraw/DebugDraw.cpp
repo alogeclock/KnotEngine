@@ -17,12 +17,10 @@ FDebugDraw::~FDebugDraw()
 void FDebugDraw::Create()
 {
 	Release();
-	BuildCubeMesh(CubeMesh);
-	BuildSphereMesh(SphereMesh);
-	BuildHemisphereMesh(HemisphereMesh);
-	BuildCylinderMesh(CylinderMesh);
-	BuildCapsuleMesh(CapsuleMesh);
-	BuildArrowMesh(ArrowMesh);
+	for (uint32 ShapeIndex = 0; ShapeIndex < ShapeTypeCount; ++ShapeIndex)
+	{
+		BuildGeometryMesh(static_cast<EShapeType>(ShapeIndex));
+	}
 }
 
 // 기본 도형 Mesh와 이번 프레임의 동적 Line Buffer를 Draw Pass 구성 전에 준비한다.
@@ -198,137 +196,119 @@ void FDebugDraw::AddCircle(
 	}
 }
 
-void FDebugDraw::BuildCubeMesh(FGeometryMesh& Mesh)
-{
-	TArray<FGeometryVertex> Vertices;
-	TArray<uint32> Indices;
-	static constexpr FVector Corners[] = {
-		{ -1.0f, -1.0f, -1.0f },
-		{ 1.0f, -1.0f, -1.0f },
-		{ 1.0f, 1.0f, -1.0f },
-		{ -1.0f, 1.0f, -1.0f },
-		{ -1.0f, -1.0f, 1.0f },
-		{ 1.0f, -1.0f, 1.0f },
-		{ 1.0f, 1.0f, 1.0f },
-		{ -1.0f, 1.0f, 1.0f },
-	};
-	static constexpr uint8 Edges[][2] = {
-		{ 0, 1 },
-		{ 1, 2 },
-		{ 2, 3 },
-		{ 3, 0 },
-		{ 4, 5 },
-		{ 5, 6 },
-		{ 6, 7 },
-		{ 7, 4 },
-		{ 0, 4 },
-		{ 1, 5 },
-		{ 2, 6 },
-		{ 3, 7 },
-	};
-	for (const auto& Edge : Edges)
-	{
-		AddMeshLine(Vertices, Indices, Corners[Edge[0]], Corners[Edge[1]]);
-	}
-	Mesh.Initialize(Vertices, Indices);
-}
-
-void FDebugDraw::BuildSphereMesh(FGeometryMesh& Mesh)
+void FDebugDraw::BuildGeometryMesh(EShapeType ShapeType)
 {
 	static constexpr uint32 Segments = 32;
 	TArray<FGeometryVertex> Vertices;
 	TArray<uint32> Indices;
-	AddCircle(Vertices, Indices, EAxis::X, 0.0f, 1.0f, Segments);
-	AddCircle(Vertices, Indices, EAxis::Y, 0.0f, 1.0f, Segments);
-	AddCircle(Vertices, Indices, EAxis::Z, 0.0f, 1.0f, Segments);
-	Mesh.Initialize(Vertices, Indices);
-}
 
-void FDebugDraw::BuildHemisphereMesh(FGeometryMesh& Mesh)
-{
-	static constexpr uint32 Segments = 32;
-	TArray<FGeometryVertex> Vertices;
-	TArray<uint32> Indices;
-	AddCircle(Vertices, Indices, EAxis::Z, 0.0f, 1.0f, Segments);
-	for (uint32 Arc = 0; Arc < 2; ++Arc)
+	switch (ShapeType)
 	{
-		for (uint32 Segment = 0; Segment < Segments / 2; ++Segment)
+	case EShapeType::Cube:
+	{
+		static constexpr FVector Corners[] = {
+			{ -1.0f, -1.0f, -1.0f },
+			{ 1.0f, -1.0f, -1.0f },
+			{ 1.0f, 1.0f, -1.0f },
+			{ -1.0f, 1.0f, -1.0f },
+			{ -1.0f, -1.0f, 1.0f },
+			{ 1.0f, -1.0f, 1.0f },
+			{ 1.0f, 1.0f, 1.0f },
+			{ -1.0f, 1.0f, 1.0f },
+		};
+		static constexpr uint8 Edges[][2] = {
+			{ 0, 1 },
+			{ 1, 2 },
+			{ 2, 3 },
+			{ 3, 0 },
+			{ 4, 5 },
+			{ 5, 6 },
+			{ 6, 7 },
+			{ 7, 4 },
+			{ 0, 4 },
+			{ 1, 5 },
+			{ 2, 6 },
+			{ 3, 7 },
+		};
+		for (const auto& Edge : Edges)
 		{
-			const float Angle0 = KMath::Pi * static_cast<float>(Segment) / static_cast<float>(Segments / 2);
-			const float Angle1 = KMath::Pi * static_cast<float>(Segment + 1) / static_cast<float>(Segments / 2);
-			const FVector Start = Arc == 0 ? FVector(std::cos(Angle0), 0.0f, std::sin(Angle0)) : FVector(0.0f, std::cos(Angle0), std::sin(Angle0));
-			const FVector End = Arc == 0 ? FVector(std::cos(Angle1), 0.0f, std::sin(Angle1)) : FVector(0.0f, std::cos(Angle1), std::sin(Angle1));
-			AddMeshLine(Vertices, Indices, Start, End);
+			AddMeshLine(Vertices, Indices, Corners[Edge[0]], Corners[Edge[1]]);
 		}
+		break;
 	}
-	Mesh.Initialize(Vertices, Indices);
-}
-
-void FDebugDraw::BuildCylinderMesh(FGeometryMesh& Mesh)
-{
-	static constexpr uint32 Segments = 32;
-	TArray<FGeometryVertex> Vertices;
-	TArray<uint32> Indices;
-	AddCircle(Vertices, Indices, EAxis::Z, -1.0f, 1.0f, Segments);
-	AddCircle(Vertices, Indices, EAxis::Z, 1.0f, 1.0f, Segments);
-	for (uint32 Side = 0; Side < 4; ++Side)
-	{
-		const float Angle = KMath::HalfPi * static_cast<float>(Side);
-		const FVector Radial(std::cos(Angle), std::sin(Angle), 0.0f);
-		AddMeshLine(Vertices, Indices, Radial + FVector(0.0f, 0.0f, -1.0f), Radial + FVector(0.0f, 0.0f, 1.0f));
-	}
-	Mesh.Initialize(Vertices, Indices);
-}
-
-void FDebugDraw::BuildCapsuleMesh(FGeometryMesh& Mesh)
-{
-	static constexpr uint32 Segments = 32;
-	TArray<FGeometryVertex> Vertices;
-	TArray<uint32> Indices;
-	AddCircle(Vertices, Indices, EAxis::Z, -1.0f, 1.0f, Segments);
-	AddCircle(Vertices, Indices, EAxis::Z, 1.0f, 1.0f, Segments);
-	for (uint32 Side = 0; Side < 4; ++Side)
-	{
-		const float Angle = KMath::HalfPi * static_cast<float>(Side);
-		const FVector Radial(std::cos(Angle), std::sin(Angle), 0.0f);
-		AddMeshLine(Vertices, Indices, Radial + FVector(0.0f, 0.0f, -1.0f), Radial + FVector(0.0f, 0.0f, 1.0f));
-	}
-	for (uint32 Plane = 0; Plane < 2; ++Plane)
-	{
-		for (uint32 Segment = 0; Segment < Segments / 2; ++Segment)
+	case EShapeType::Sphere:
+		AddCircle(Vertices, Indices, EAxis::X, 0.0f, 1.0f, Segments);
+		AddCircle(Vertices, Indices, EAxis::Y, 0.0f, 1.0f, Segments);
+		AddCircle(Vertices, Indices, EAxis::Z, 0.0f, 1.0f, Segments);
+		break;
+	case EShapeType::Hemisphere:
+		AddCircle(Vertices, Indices, EAxis::Z, 0.0f, 1.0f, Segments);
+		for (uint32 Arc = 0; Arc < 2; ++Arc)
 		{
-			const float Angle0 = KMath::Pi * static_cast<float>(Segment) / static_cast<float>(Segments / 2);
-			const float Angle1 = KMath::Pi * static_cast<float>(Segment + 1) / static_cast<float>(Segments / 2);
-			const float Radial0 = std::cos(Angle0);
-			const float Radial1 = std::cos(Angle1);
-			const float Height0 = std::sin(Angle0);
-			const float Height1 = std::sin(Angle1);
-			for (const float Sign : { -1.0f, 1.0f })
+			for (uint32 Segment = 0; Segment < Segments / 2; ++Segment)
 			{
-				const FVector Start = Plane == 0 ? FVector(Radial0, 0.0f, Sign * (1.0f + Height0)) : FVector(0.0f, Radial0, Sign * (1.0f + Height0));
-				const FVector End = Plane == 0 ? FVector(Radial1, 0.0f, Sign * (1.0f + Height1)) : FVector(0.0f, Radial1, Sign * (1.0f + Height1));
+				const float Angle0 = KMath::Pi * static_cast<float>(Segment) / static_cast<float>(Segments / 2);
+				const float Angle1 = KMath::Pi * static_cast<float>(Segment + 1) / static_cast<float>(Segments / 2);
+				const FVector Start = Arc == 0 ? FVector(std::cos(Angle0), 0.0f, std::sin(Angle0)) : FVector(0.0f, std::cos(Angle0), std::sin(Angle0));
+				const FVector End = Arc == 0 ? FVector(std::cos(Angle1), 0.0f, std::sin(Angle1)) : FVector(0.0f, std::cos(Angle1), std::sin(Angle1));
 				AddMeshLine(Vertices, Indices, Start, End);
 			}
 		}
-	}
-	Mesh.Initialize(Vertices, Indices);
-}
+		break;
+	case EShapeType::Cylinder:
+	case EShapeType::Capsule:
+		AddCircle(Vertices, Indices, EAxis::Z, -1.0f, 1.0f, Segments);
+		AddCircle(Vertices, Indices, EAxis::Z, 1.0f, 1.0f, Segments);
+		for (uint32 Side = 0; Side < 4; ++Side)
+		{
+			const float Angle = KMath::HalfPi * static_cast<float>(Side);
+			const FVector Radial(std::cos(Angle), std::sin(Angle), 0.0f);
+			AddMeshLine(Vertices, Indices, Radial + FVector(0.0f, 0.0f, -1.0f), Radial + FVector(0.0f, 0.0f, 1.0f));
+		}
+		if (ShapeType == EShapeType::Cylinder)
+		{
+			break;
+		}
 
-void FDebugDraw::BuildArrowMesh(FGeometryMesh& Mesh)
-{
-	static constexpr uint32 Segments = 8;
-	static constexpr float HeadStart = 0.75f;
-	static constexpr float HeadRadius = 0.08f;
-	TArray<FGeometryVertex> Vertices;
-	TArray<uint32> Indices;
-	AddMeshLine(Vertices, Indices, FVector::ZeroVector, FVector::ForwardVector);
-	AddCircle(Vertices, Indices, EAxis::X, HeadStart, HeadRadius, Segments);
-	for (uint32 Segment = 0; Segment < Segments; ++Segment)
+		for (uint32 Plane = 0; Plane < 2; ++Plane)
+		{
+			for (uint32 Segment = 0; Segment < Segments / 2; ++Segment)
+			{
+				const float Angle0 = KMath::Pi * static_cast<float>(Segment) / static_cast<float>(Segments / 2);
+				const float Angle1 = KMath::Pi * static_cast<float>(Segment + 1) / static_cast<float>(Segments / 2);
+				const float Radial0 = std::cos(Angle0);
+				const float Radial1 = std::cos(Angle1);
+				const float Height0 = std::sin(Angle0);
+				const float Height1 = std::sin(Angle1);
+				for (const float Sign : { -1.0f, 1.0f })
+				{
+					const FVector Start = Plane == 0 ? FVector(Radial0, 0.0f, Sign * (1.0f + Height0)) : FVector(0.0f, Radial0, Sign * (1.0f + Height0));
+					const FVector End = Plane == 0 ? FVector(Radial1, 0.0f, Sign * (1.0f + Height1)) : FVector(0.0f, Radial1, Sign * (1.0f + Height1));
+					AddMeshLine(Vertices, Indices, Start, End);
+				}
+			}
+		}
+		break;
+	case EShapeType::Arrow:
 	{
-		const float Angle = KMath::Pi * 2.0f * static_cast<float>(Segment) / static_cast<float>(Segments);
-		AddMeshLine(Vertices, Indices, FVector::ForwardVector, FVector(HeadStart, std::cos(Angle) * HeadRadius, std::sin(Angle) * HeadRadius));
+		static constexpr uint32 HeadSegments = 8;
+		static constexpr float HeadStart = 0.75f;
+		static constexpr float HeadRadius = 0.08f;
+		AddMeshLine(Vertices, Indices, FVector::ZeroVector, FVector::ForwardVector);
+		AddCircle(Vertices, Indices, EAxis::X, HeadStart, HeadRadius, HeadSegments);
+		for (uint32 Segment = 0; Segment < HeadSegments; ++Segment)
+		{
+			const float Angle = KMath::Pi * 2.0f * static_cast<float>(Segment) / static_cast<float>(HeadSegments);
+			AddMeshLine(Vertices, Indices, FVector::ForwardVector, FVector(HeadStart, std::cos(Angle) * HeadRadius, std::sin(Angle) * HeadRadius));
+		}
+		break;
 	}
-	Mesh.Initialize(Vertices, Indices);
+	case EShapeType::Count:
+		check(false);
+		return;
+	}
+
+	GetGeometryMesh(ShapeType).Initialize(Vertices, Indices);
 }
 
 FMatrix FDebugDraw::MakeArrowTransform(const FVector& Start, const FVector& End)
@@ -356,7 +336,7 @@ void FDebugDraw::AddInstance(
 	Instances[static_cast<uint32>(ShapeType)].push_back({ Model, Color.ToVector4(), ShapeParameters });
 }
 
-const FGeometryMesh& FDebugDraw::GetShapeMesh(EShapeType ShapeType) const
+FGeometryMesh& FDebugDraw::GetGeometryMesh(EShapeType ShapeType)
 {
 	switch (ShapeType)
 	{

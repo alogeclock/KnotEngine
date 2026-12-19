@@ -61,7 +61,7 @@ uint32 FDebugDrawPass::AddPass(
 		const TArray<FDebugDraw::FInstance>& SourceInstances = DebugDraw.Instances[ShapeIndex];
 		if (!SourceInstances.empty())
 		{
-			const FMeshBuffer& MeshBuffer = DebugDraw.GetShapeMesh(ShapeType).GetMeshBuffer();
+			const FMeshBuffer& MeshBuffer = DebugDraw.GetGeometryMesh(ShapeType).GetMeshBuffer();
 			Parameters.ShapeBatches.push_back({ &MeshBuffer, SourceInstances });
 		}
 	}

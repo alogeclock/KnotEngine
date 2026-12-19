@@ -508,6 +508,7 @@ void FImGuiSystem::DrawBottomPanelDockspace()
 #if KNOT_CPU_PROFILER_ENABLED
 	bShowBottomPanel = bShowBottomPanel || bShowProfile;
 #endif
+
 	if (!bShowBottomPanel)
 	{
 		return;
@@ -518,13 +519,16 @@ void FImGuiSystem::DrawBottomPanelDockspace()
 	ImGui::SetNextWindowPos(ImVec2(MainViewport->WorkPos.x, MainViewport->WorkPos.y + MainViewport->WorkSize.y - DrawerHeight));
 	ImGui::SetNextWindowSize(ImVec2(MainViewport->WorkSize.x, DrawerHeight));
 	ImGui::SetNextWindowViewport(MainViewport->ID);
+
 	constexpr ImGuiWindowFlags WindowFlags = ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings;
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+
 	if (ImGui::Begin("##BottomPanelDrawer", nullptr, WindowFlags))
 	{
 		const ImGuiID DockspaceId = ImGui::GetID("KnotEditorBottomPanelDockspace");
 		constexpr ImGuiDockNodeFlags DockspaceFlags = ImGuiDockNodeFlags_NoDockingSplit | ImGuiDockNodeFlags_NoResize | ImGuiDockNodeFlags_NoUndocking;
+
 		if (ImGui::DockBuilderGetNode(DockspaceId) == nullptr)
 		{
 			ImGui::DockBuilderAddNode(DockspaceId, ImGuiDockNodeFlags_DockSpace | DockspaceFlags);
@@ -536,8 +540,10 @@ void FImGuiSystem::DrawBottomPanelDockspace()
 #endif
 			ImGui::DockBuilderFinish(DockspaceId);
 		}
+
 		ImGui::DockSpace(DockspaceId, ImVec2(0.0f, 0.0f), DockspaceFlags);
 	}
+
 	ImGui::End();
 	ImGui::PopStyleVar(2);
 }
@@ -574,17 +580,20 @@ void FImGuiSystem::UpdateCursor()
 		CursorPosition = ViewportCursorOrigin;
 		ViewportCursorOrigin.reset();
 	}
+
 	bViewportCursorLocked = bLockViewportCursor;
 
 	if (const std::optional<FVector2> InspectorPosition = InspectorPanel.FinishCursorDrag(InputSnapshot))
 	{
 		CursorPosition = InspectorPosition;
 	}
+
 	const bool bHideCursor = InspectorPanel.IsCursorDragging() || bLockViewportCursor;
 	if (bHideCursor)
 	{
 		ImGui::SetMouseCursor(ImGuiMouseCursor_None);
 	}
+
 	if (CursorPosition && Application.WarpCursor(*CursorPosition))
 	{
 		// ImGui DragFloat의 이전 좌표도 함께 바꿔 Warp가 프로퍼티 값에 더해지지 않게 한다.
@@ -594,6 +603,7 @@ void FImGuiSystem::UpdateCursor()
 		IO.AddMousePosEvent(Position.x, Position.y);
 		IO.WantSetMousePos = false;
 	}
+
 	Application.SetCursorVisible(!bHideCursor);
 }
 

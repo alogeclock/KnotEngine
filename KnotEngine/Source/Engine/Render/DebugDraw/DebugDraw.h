@@ -66,17 +66,11 @@ private:
 	static void AddMeshLine(TArray<FGeometryVertex>& Vertices, TArray<uint32>& Indices, const FVector& Start, const FVector& End);
 	static void AddCircle(TArray<FGeometryVertex>& Vertices, TArray<uint32>& Indices, EAxis Axis, float AxisOffset, float Radius, uint32 Segments);
 
-	static void BuildCubeMesh(FGeometryMesh& Mesh);
-	static void BuildSphereMesh(FGeometryMesh& Mesh);
-	static void BuildHemisphereMesh(FGeometryMesh& Mesh);
-	static void BuildCylinderMesh(FGeometryMesh& Mesh);
-	static void BuildCapsuleMesh(FGeometryMesh& Mesh);
-	static void BuildArrowMesh(FGeometryMesh& Mesh);
-
 	static FMatrix MakeArrowTransform(const FVector& Start, const FVector& End);
 
 	void AddInstance(EShapeType ShapeType, const FMatrix& Model, const FColor& Color, const FVector4& ShapeParameters);
-	const FGeometryMesh& GetShapeMesh(EShapeType ShapeType) const;
+	void BuildGeometryMesh(EShapeType ShapeType);
+	FGeometryMesh& GetGeometryMesh(EShapeType ShapeType);
 	void PrepareLineBuffer(IRenderDevice& RenderDevice);
 
 	FGeometryMesh CubeMesh;

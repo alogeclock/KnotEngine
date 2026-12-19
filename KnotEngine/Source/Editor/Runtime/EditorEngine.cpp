@@ -184,7 +184,7 @@ void UEditorEngine::RegisterViewportClient(FEditorViewportClient& ViewportClient
 
 void UEditorEngine::UnregisterViewportClient(FEditorViewportClient& ViewportClient)
 {
-	AllViewportClients.erase(std::remove(AllViewportClients.begin(), AllViewportClients.end(), &ViewportClient), AllViewportClients.end());
+	std::erase(AllViewportClients, &ViewportClient);
 }
 
 // 현재 World를 비우고 아직 저장 경로가 없는 새 Level 상태로 전환한다.

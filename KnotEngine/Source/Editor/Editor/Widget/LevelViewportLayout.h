@@ -95,6 +95,7 @@ private:
 		TStaticArray<FLevelViewportPaneRect, 4>& OutPaneRects,
 		TStaticArray<FSplitter, 3>& OutSplitters,
 		uint32& OutSplitterCount);
+
 	static FLevelViewportPaneRect InterpolateRect(const FLevelViewportPaneRect& Start, const FLevelViewportPaneRect& End, float Alpha);
 
 	bool DrawLayoutOption(ELevelViewportLayout LayoutType, const char* Tooltip, ImTextureID LayoutIconsId);
